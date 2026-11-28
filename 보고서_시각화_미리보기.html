@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>기업 재무분석보고서 시각화 예시</title>
+<style>
+:root{--ink:#152c37;--muted:#465c66;--teal:#08766b;--navy:#315b86;--line:#dce6e6}
+*{box-sizing:border-box}body{margin:0;background:#edf3f2;color:var(--ink);font:16px/1.55 "Malgun Gothic",system-ui,sans-serif}
+main{max-width:980px;margin:auto;padding:44px 28px}header{background:#15353f;color:white;padding:30px 34px;border-radius:16px}
+h1,h2,h3,p,figure{margin:0}h1{font-size:clamp(24px,4vw,35px);letter-spacing:-.04em}header p{color:#d2ebe6;margin-top:10px}
+section{margin-top:22px;background:white;border:1px solid var(--line);border-radius:16px;padding:26px 32px}
+h2{font-size:22px;letter-spacing:-.035em}section>p{color:var(--muted);margin:6px 0 20px}
+.panels{display:grid;grid-template-columns:1fr 1fr;gap:18px}.panel{min-width:0;padding:16px;border:1px solid var(--line);border-radius:10px}h3{font-size:16px}
+.chart{padding:20px 10px 29px 40px}.plot{height:162px;position:relative}
+.grid{position:absolute;inset-inline:0;border-top:1px solid var(--line)}.grid span{position:absolute;right:calc(100% + 8px);transform:translateY(-50%);font-size:11px;color:var(--muted);white-space:nowrap}
+.grid.zero{border-color:#6e848a}
+.groups{position:absolute;inset:0;display:flex;justify-content:space-around}
+.group{position:relative;display:flex;justify-content:center;gap:4px;align-items:end;width:30%}
+ .bar{position:absolute;width:32%;max-width:68px;border-radius:4px 4px 0 0;flex-shrink:0}
+.bar:only-of-type{left:34%}.bar:first-child:not(:only-of-type){left:16%}.bar:nth-child(2){right:16%}.bar.negative{border-radius:0 0 4px 4px}
+.bar b{position:absolute;left:50%;bottom:100%;transform:translateX(-50%);font-size:12px;color:var(--ink);white-space:nowrap}
+.bar.negative b{top:100%;bottom:auto}
+.year{position:absolute;top:calc(100% + 13px);left:50%;transform:translateX(-50%);color:var(--muted);font-size:12px;white-space:nowrap}
+.teal{background:var(--teal)}.navy{background:var(--navy)}
+.legend{display:flex;gap:18px;flex-wrap:wrap;color:var(--muted);font-size:13px;margin-top:8px}.legend span{display:inline-flex;align-items:center;gap:7px}.legend i{width:10px;height:10px;border-radius:2px}
+figcaption{margin-top:14px;color:#284753;font-size:14px;background:#eff6f5;padding:10px 13px;border-radius:7px}
+.cash .plot{height:190px}
+@media(max-width:630px){main{padding:20px 12px}header,section{padding:19px 16px}.panels{grid-template-columns:1fr}.chart{padding-right:4px}}
+@media print{body{background:white}main{padding:0}section,figure{break-inside:avoid}*{print-color-adjust:exact}}
+</style>
+</head>
+<body>
+<main>
+<header><h1>한빛제조 기업 재무분석보고서</h1><p>2023–2025 사업연도 · 연결 기준 · 가상 기업과 예시 수치</p></header>
+<section aria-labelledby="summary"><h2 id="summary">Ⅰ. 종합 분석 요약</h2><p>매출액과 영업이익률 추이</p>
+<figure><div class="panels">
+<div class="panel"><h3>매출액 <small>(억 원)</small></h3><div class="chart" role="img" aria-label="매출액, 단위 억 원. 매출액 2023년 820, 2024년 950, 2025년 1080">
+ <div class="plot"><div class="grid zero" style="bottom:0%"><span>0</span></div>
+<div class="grid " style="bottom:25%"><span>300</span></div>
+<div class="grid " style="bottom:50%"><span>600</span></div>
+<div class="grid " style="bottom:75%"><span>900</span></div>
+<div class="grid " style="bottom:100%"><span>1,200</span></div>
+ <div class="groups"><div class="group"><div class="bar navy " style="bottom:0%;height:68.33333333333333%"><b>820</b></div><span class="year">2023</span></div><div class="group"><div class="bar navy " style="bottom:0%;height:79.16666666666666%"><b>950</b></div><span class="year">2024</span></div><div class="group"><div class="bar navy " style="bottom:0%;height:90%"><b>1,080</b></div><span class="year">2025</span></div></div>
+ </div></div></div>
+<div class="panel"><h3>영업이익률 <small>(%)</small></h3><div class="chart" role="img" aria-label="영업이익률, 단위 퍼센트. 영업이익률 2023년 5.8, 2024년 6.5, 2025년 7.4">
+ <div class="plot"><div class="grid zero" style="bottom:0%"><span>0</span></div>
+<div class="grid " style="bottom:20%"><span>2</span></div>
+<div class="grid " style="bottom:40%"><span>4</span></div>
+<div class="grid " style="bottom:60%"><span>6</span></div>
+<div class="grid " style="bottom:80%"><span>8</span></div>
+<div class="grid " style="bottom:100%"><span>10</span></div>
+ <div class="groups"><div class="group"><div class="bar teal " style="bottom:0%;height:57.99999999999999%"><b>5.8</b></div><span class="year">2023</span></div><div class="group"><div class="bar teal " style="bottom:0%;height:65%"><b>6.5</b></div><span class="year">2024</span></div><div class="group"><div class="bar teal " style="bottom:0%;height:74%"><b>7.4</b></div><span class="year">2025</span></div></div>
+ </div></div></div>
+</div><figcaption>매출액은 820억 원에서 1,080억 원으로, 영업이익률은 5.8%에서 7.4%로 상승했습니다.</figcaption></figure></section>
+<section aria-labelledby="cash"><h2 id="cash">Ⅵ. 현금흐름 및 채무상환능력 분석</h2><p>당기순이익과 영업활동현금흐름 비교 · 단위 억 원</p>
+<figure class="panel cash">
+<div class="legend"><span><i class="navy"></i>당기순이익</span><span><i class="teal"></i>영업활동현금흐름</span></div>
+<div class="chart" role="img" aria-label="이익과 영업활동현금흐름 비교, 단위 억 원. 당기순이익 2023년 32, 2024년 41, 2025년 53. 영업활동현금흐름 2023년 42, 2024년 23, 2025년 -12">
+ <div class="plot"><div class="grid " style="bottom:0%"><span>-20</span></div>
+<div class="grid zero" style="bottom:25%"><span>0</span></div>
+<div class="grid " style="bottom:50%"><span>20</span></div>
+<div class="grid " style="bottom:75%"><span>40</span></div>
+<div class="grid " style="bottom:100%"><span>60</span></div>
+ <div class="groups"><div class="group"><div class="bar navy " style="bottom:25%;height:40%"><b>32</b></div><div class="bar teal " style="bottom:25%;height:52.5%"><b>42</b></div><span class="year">2023</span></div><div class="group"><div class="bar navy " style="bottom:25%;height:51.25%"><b>41</b></div><div class="bar teal " style="bottom:25%;height:28.75%"><b>23</b></div><span class="year">2024</span></div><div class="group"><div class="bar navy " style="bottom:25%;height:66.25%"><b>53</b></div><div class="bar teal negative" style="bottom:10%;height:15%"><b>-12</b></div><span class="year">2025</span></div></div>
+ </div></div>
+<figcaption>2025년 당기순이익은 53억 원이고 영업활동에서는 12억 원이 유출됐습니다.</figcaption>
+</figure></section>
+</main>
+</body></html>
