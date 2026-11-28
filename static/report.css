@@ -1,0 +1,63 @@
+*{box-sizing:border-box}body{margin:0;background:#edf1f5;color:#192f48;font:15px/1.7 "Malgun Gothic",Arial,sans-serif;word-break:keep-all}nav{background:#122d4c;color:white;display:flex;align-items:center;gap:14px;padding:12px max(4%,calc((100% - 1050px)/2));white-space:nowrap}nav div{margin-right:auto;font-weight:700}.mark{font-size:24px;margin-right:8px}form{display:flex}input,button{font:inherit;padding:6px 12px;border:1px solid #91a8bb;border-radius:3px}button{background:#eef5fb;color:#153c62;cursor:pointer}input{width:185px}main{background:white;max-width:1050px;margin:28px auto;padding:38px 46px 46px;box-shadow:0 6px 30px #162f4912}header{position:relative;background:#173957;border-left:7px solid #358da7;color:white;padding:24px 30px;margin-bottom:24px}header small{letter-spacing:2px;color:#b3d7e8}h1{font-size:42px;line-height:1.2;margin:10px 0}header p{margin:0;color:#d6e6f0}.date{position:absolute;right:24px;bottom:24px;font-size:13px}.date b{display:block}.grid{display:grid;grid-template-columns:2.3fr 1fr;gap:28px}aside{background:#f2f6fa;padding:0 18px 12px;align-self:start}h2{font-size:18px;color:#183e64;padding-bottom:6px;border-bottom:2px solid #284f77;margin:17px 0 12px}h2 small{float:right}h3{font-size:24px;margin:8px 0}p{margin:8px 0}dl{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin:0;padding:5px 0;border-bottom:1px solid #d7e2ea;font-size:13px}dd{margin:0;font-weight:700;text-align:right}figure{margin:6px 0;background:#f7f9fc;padding:12px;min-width:0}figcaption{font-weight:700;font-size:13px}small{font-weight:normal;font-size:11px}figure span{color:#2189a6}svg{width:100%;display:block}svg text{text-anchor:middle;font:11px Arial,sans-serif;fill:#253b52}.plots,.cash{display:grid;grid-template-columns:1fr 1fr;gap:10px}.cash{align-items:center;gap:24px}section{margin-bottom:22px}table{width:100%;border-collapse:collapse;font-size:14px;font-variant-numeric:tabular-nums}th,td{text-align:right;padding:5px 12px;border-bottom:1px solid #dbe4ed}th:first-child{text-align:left}thead{background:#e7eff6;color:#264c70}tbody th{font-weight:500}details,footer{font-size:13px}summary{cursor:pointer;color:#226087;margin:10px 0}.note{font-size:12px}a{color:#206486}footer{margin-top:22px}.search{min-height:250px}.candidate{display:block;border-bottom:1px solid #ccd9e5;padding:9px}.cash figure small{color:#254a75}@media(max-width:750px){nav{flex-wrap:wrap;padding:10px}main{padding:14px;margin:0}.grid,.cash{grid-template-columns:1fr}.date{position:static}header{padding:16px}.plots{grid-template-columns:1fr}h1{font-size:32px}td,th{padding:4px;font-size:12px}}@page{size:A4;margin:13mm}@media print{body,main{background:white;padding:0;margin:0;box-shadow:none;font-size:10pt}nav,summary{display:none}header,thead,figure,aside{-webkit-print-color-adjust:exact;print-color-adjust:exact}.grid{display:grid;grid-template-columns:2.1fr 1fr;gap:16px}.plots,.cash{grid-template-columns:1fr 1fr}.date{position:absolute}section,figure,aside,tr{break-inside:avoid}h2{break-after:avoid}th,td{font-size:9pt;padding:2px 5px}a{color:#253e54}details:not([open]){display:none}footer{font-size:9pt}}
+nav .download{color:white;text-decoration:none;border:1px solid #7290a8;border-radius:3px;padding:6px 12px;font-size:14px}
+.company-search {
+    position: relative;
+    width: min(100%, 430px);
+    gap: 6px;
+}
+.company-search input {
+    flex: 1;
+    min-width: 0;
+}
+.company-search button { white-space: nowrap; }
+.company-search .company-suggestions {
+    position: absolute;
+    z-index: 3;
+    inset: calc(100% + 6px) 0 auto;
+    margin: 0;
+    color: #192f48;
+    background: white;
+    border: 1px solid #bed0df;
+    border-radius: 5px;
+    box-shadow: 0 8px 24px #162f4926;
+    text-align: left;
+    white-space: normal;
+}
+.company-search-status {
+    margin: 0;
+    padding: 8px 12px;
+    color: #49627a;
+    font-size: 13px;
+    font-weight: normal;
+}
+.company-suggestions ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    max-height: min(295px, 45vh);
+    overflow-y: auto;
+}
+.company-suggestions li {
+    border-top: 1px solid #e0e8ef;
+    padding: 7px 12px;
+    cursor: pointer;
+    overflow-wrap: anywhere;
+}
+.company-suggestions li:hover, .company-suggestions li[aria-selected="true"] {
+    background: #e7f0fa;
+}
+.company-suggestions li span {
+    display: block;
+    color: #49627a;
+    font-size: 12px;
+    font-weight: normal;
+}
+@media print{section{margin-bottom:8px}h2{margin:9px 0 6px}th,td{line-height:1.35;padding:2px 5px}.cash figure{max-width:245px}footer{margin-top:8px}footer p{margin:2px 0}header{margin-bottom:12px}header h1{font-size:34px}}
+.search-screen{min-height:100svh;display:grid;place-items:center;margin:0;background:radial-gradient(ellipse at 80% 12%,#dcecf1 0,transparent 48%),linear-gradient(135deg,#f8fafb,#edf2f6);color:#183650}
+.search-brand{position:absolute;top:24px;left:clamp(20px,5vw,80px);font-weight:750;letter-spacing:-.04em}.search-brand a{text-decoration:none;color:#173956}
+main.lookup{width:min(640px,92vw);margin:82px auto;padding:32px 12px;text-align:center;background:transparent;box-shadow:none}
+.lookup h1{font-size:clamp(34px,6vw,54px);letter-spacing:-.075em}.lookup-intro{color:#4b6273;margin:14px 0 25px}
+.lookup .company-search{width:100%;margin:auto;background:white;border:1px solid #a6becb;box-shadow:0 14px 38px #173a5514;border-radius:16px;padding:7px}.lookup .company-search:focus-within{outline:2px solid #468298;outline-offset:2px}
+.lookup input{border:0;outline:0;padding:10px 13px;background:transparent}.lookup button{border:0;border-radius:10px;background:#193e56;color:white;font-weight:650;padding:9px 20px}.lookup-results{margin-top:20px}.lookup-results .candidate{text-align:left}
+.ratio-readings{margin:8px 0 16px}.reading{display:grid;grid-template-columns:66px 1fr;gap:12px;padding:10px 0;border-bottom:1px solid #dbe4ed;break-inside:avoid}.reading h3{font-size:15px;color:#23627a}.reading p{margin:2px 0}.review,.sources{color:#4c667b;font-size:.9em}
+@media print{section:has(.ratio-readings){break-inside:auto}.reading{padding:5px 0}section:has(.plots){break-inside:auto}}

@@ -1,0 +1,53 @@
+from pathlib import Path
+from .commentary import commentary, review_question
+from jinja2 import Environment, FileSystemLoader, select_autoescape
+
+ROOT = Path(__file__).resolve().parents[1]
+env = Environment(loader=FileSystemLoader(ROOT / "templates"), autoescape=select_autoescape())
+MAIN = ["매출액","영업이익","당기순이익","영업활동현금흐름","자산총계","부채총계","자본총계","현금및현금성자산","투자활동현금흐름","재무활동현금흐름"]
+
+
+def fmt(value, unit="억원"):
+    if value is None:
+        return "—"
+    if unit == "억원":
+        return f"{value / 100_000_000:,.0f}"
+    return f"{value:,.1f}"
+
+
+def chart(periods, keys, unit):
+    series = [[value(p,k) for k in keys] for p in periods]
+    numbers = [v for group in series for v in group if v is not None]
+    low, high = min([0]+numbers), max([0]+numbers)
+    scale = 87 / (high-low or 1)
+    zero = 110 + low*scale
+    bars = []
+    for i, group in enumerate(series):
+        for j, v in enumerate(group):
+            x = 50 + i*110 + (j-(len(keys)-1)/2)*38
+            bars.append(dict(x=x,y=zero-(max(0,v or 0))*scale,h=abs(v or 0)*scale,
+                             label=fmt(v,unit),label_y=zero-v*scale+(-5 if v>=0 else 12) if v is not None else zero-5,
+                             series=j))
+    return dict(bars=bars,zero=zero,keys=keys,unit=unit)
+
+
+def value(period, key):
+    if key in period["current"]:
+        return period["current"][key]
+    return period["ratios"].get(key,{}).get("값")
+
+
+def render(data, live_report=False):
+    periods = data["periods"]
+    latest = periods[-1]
+    charts = [chart(periods,["매출액"],"억원"),chart(periods,["매출액영업이익률"],"%"),
+              chart(periods,["당기순이익","영업활동현금흐름"],"억원")]
+    company = data["company"]
+    industry = {"63120":"포털 및 기타 인터넷 정보 매개 서비스업","264":"통신 및 방송 장비 제조업",
+                "411":"건물 건설업","471":"종합 소매업","201":"기초 화학물질 제조업"}
+    code = company.get("induty_code","")
+    sector = industry.get(code,industry.get(code[:3],f"산업분류 {code}"))
+    analysis = commentary(periods)
+    question = review_question(data,analysis) if live_report else None
+    return env.get_template("report.html").render(**data,live_report=live_report,latest=latest,charts=charts,fmt=fmt,
+              analysis=analysis,question=question,value=value,main=MAIN,sector=sector,css=(ROOT/"static/report.css").read_text(encoding="utf8"))
