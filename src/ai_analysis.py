@@ -95,35 +95,42 @@ JSON 객체의 키는 다섯 영역명이다. 각 값은 {"text":"3~5문장","re
 자료에 없는 원인, 수치, 전망을 만들지 않는다."""
 
 
-def validate(raw, facts):
+def validate(raw, facts, *, partial=False):
     obj = json.loads(raw)
     if not isinstance(obj, dict) or set(obj)!=set(AREAS):
         raise ValueError("분석 영역 오류")
     notes = []
     for area in AREAS:
-        row = obj[area]
-        if not isinstance(row, dict) or set(row)!={"text","refs","followup"}:
-            raise ValueError("분석 구조 오류")
-        refs = row["refs"]
-        if not isinstance(refs,list) or len(set(refs))<2 or any(key not in facts for key in refs):
-            raise ValueError("근거 ID 오류")
-        parts = []
-        for field in ("text","followup"):
-            sentence = row[field]
-            if not isinstance(sentence,str) or not sentence.strip() or len(sentence)>1600:
-                raise ValueError("본문 오류")
-            inline = TOKEN.findall(sentence)
-            if re.search(r"[0-9{}]",TOKEN.sub("",sentence)) or any(key not in facts for key in inline):
-                raise ValueError("검증되지 않은 수치")
-            # An inline ID is also an explicit citation. Keep qualitative evidence in the source list.
-            refs = list(dict.fromkeys([*refs,*inline]))
-            def substitute(match):
-                value = facts[match[1]]["value"]
-                return value if SCALAR.fullmatch(value) else f"〔{match[1]}〕"
-            parts.append(TOKEN.sub(substitute,sentence))
-        sources = [f"{key} · {facts[key]['year']}년 {facts[key]['label']} · {facts[key]['source']}" for key in refs]
-        notes.append(dict(title=area, observation=parts[0], meaning="", question=parts[1], sources=sources))
+        try:
+            notes.append(validate_section(area, obj[area], facts))
+        except ValueError:
+            if not partial:
+                raise
     return notes
+
+
+def validate_section(area, row, facts):
+    if not isinstance(row, dict) or set(row)!={"text","refs","followup"}:
+        raise ValueError("분석 구조 오류")
+    refs = row["refs"]
+    if not isinstance(refs,list) or any(not isinstance(key, str) or key not in facts for key in refs) or len(set(refs))<2:
+        raise ValueError("근거 ID 오류")
+    parts = []
+    for field in ("text","followup"):
+        sentence = row[field]
+        if not isinstance(sentence,str) or not sentence.strip() or len(sentence)>1600:
+            raise ValueError("본문 오류")
+        inline = TOKEN.findall(sentence)
+        if re.search(r"[0-9{}]",TOKEN.sub("",sentence)) or any(key not in facts for key in inline):
+            raise ValueError("검증되지 않은 수치")
+        # An inline ID is also an explicit citation. Keep qualitative evidence in the source list.
+        refs = list(dict.fromkeys([*refs,*inline]))
+        def substitute(match):
+            value = facts[match[1]]["value"]
+            return value if SCALAR.fullmatch(value) else f"〔{match[1]}〕"
+        parts.append(TOKEN.sub(substitute,sentence))
+    sources = [f"{key} · {facts[key]['year']}년 {facts[key]['label']} · {facts[key]['source']}" for key in refs]
+    return dict(title=area, observation=parts[0], meaning="", question=parts[1], sources=sources)
 
 
 def financial_review(data, analysis, guide):
@@ -142,7 +149,8 @@ def financial_review(data, analysis, guide):
                 response_format={"type":"json_schema","json_schema":{"name":"financial_analysis","strict":True,"schema":schema}},messages=[
                     {"role":"system","content":PROMPT},
                     {"role":"user","content":json.dumps(payload,ensure_ascii=False)}])
-        return validate(response.choices[0].message.content,payload["facts"]), ""
+        notes = validate(response.choices[0].message.content, payload["facts"], partial=True)
+        return notes, "" if len(notes) == len(AREAS) else "AI 응답 검증 실패"
     except OpenAIError as exc:
         return None, f"API 호출 실패 ({type(exc).__name__})"
     except (ValueError,KeyError,TypeError,IndexError,AttributeError):

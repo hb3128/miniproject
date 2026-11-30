@@ -28,6 +28,11 @@ class FinancialReviewTests(unittest.TestCase):
             with self.subTest(row=row), self.assertRaises(ValueError):
                 validate(json.dumps({**self.rows, "성장성":row}),self.facts)
 
+    def test_keeps_valid_areas_when_one_area_fails(self):
+        rows = {**self.rows, "성장성": {**self.rows["성장성"], "text": "근거 없는 70%"}}
+        result = validate(json.dumps(rows), self.facts, partial=True)
+        self.assertEqual([note["title"] for note in result], list(AREAS[1:]))
+
     @patch("src.ai_analysis.load_dotenv")
     @patch.dict(os.environ,{"OPENAI_API_KEY":"","REPORT_AI_REVIEW":"1"})
     def test_missing_key(self, _):

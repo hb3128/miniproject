@@ -62,7 +62,12 @@ def render(data, live_report=False, *, embedded=False):
     ai_notes, reason = financial_review(data, analysis, guide)
     analysis["mode"] = "AI 분석" if ai_notes else f"Python 규칙 기반 분석 · {reason}"
     if ai_notes:
-        analysis["notes"] = ai_notes
+        by_title = {note["title"]: note for note in ai_notes}
+        if len(by_title) < len(analysis["notes"]):
+            analysis["mode"] = f"AI 분석 {len(by_title)}개 영역 · 나머지는 Python 규칙 기반 분석"
+        analysis["notes"] = [
+            by_title.get(note["title"], {**note, "fallback": True}) for note in analysis["notes"]
+        ]
     return env.get_template("report.html").render(**data,live_report=live_report,embedded=embedded,latest=latest,charts=charts,fmt=fmt,
               analysis=analysis,guide=guide,fcf_keys=[FCF, FCF_MARGIN],
               value=value,main=MAIN,sector=sector,css=(ROOT/"static/report.css").read_text(encoding="utf8"))
