@@ -12,7 +12,7 @@ INDUSTRIES = (
     (("41", "42"), "건설"),
     (("51",), "항공"),
     (("501", "502"), "해운 · 가스선"),
-    (("312",), "방산·철도 등 수주산업"),
+    (("312", "3191"), "방산·철도 등 수주산업"),
     (("66121",), "증권업 · 잠정 참고"),
 )
 
@@ -27,6 +27,10 @@ def guide_table(filename, heading):
     rows = [line.strip().strip("|").split("|") for line in section.splitlines()
             if line.strip().startswith("|")]
     return [tuple(value.strip() for value in row) for row in rows[2:]]
+
+
+def financial_guidance():
+    return (ROOT / "재무분석 가이드라인.md").read_text(encoding="utf-8-sig")
 
 
 def report_guidance(code):

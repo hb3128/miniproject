@@ -1,0 +1,46 @@
+import json
+import os
+import unittest
+from unittest.mock import patch
+
+from openai import OpenAIError
+
+from src.ai_analysis import AREAS, financial_review, validate
+from src.web import sample
+
+
+class FinancialReviewTests(unittest.TestCase):
+    def setUp(self):
+        self.facts = {"E1": dict(value="7.5%", label="영업이익률", year=2025, source="손익"),
+                      "E2": dict(value="2.0%", label="매출증가율", year=2025, source="손익")}
+        self.rows = {area: dict(text="영업이익률은 {E1}입니다.", refs=["E1","E2"],
+                                followup="매출 구성을 확인합니다.") for area in AREAS}
+
+    def test_bound_numeric_value(self):
+        notes = validate(json.dumps(self.rows),self.facts)
+        self.assertEqual(len(notes),5)
+        self.assertIn("7.5%",notes[0]["observation"])
+
+    def test_reject_invalid_structure_reference_and_number(self):
+        for row in [dict(text="임의 수치 70%",refs=["E1","E2"],followup="확인"),
+                    dict(text="{E3}",refs=["E1","E2"],followup="확인"),
+                    dict(text="확인",refs=["E1","E9"],followup="확인"), {}]:
+            with self.subTest(row=row), self.assertRaises(ValueError):
+                validate(json.dumps({**self.rows, "성장성":row}),self.facts)
+
+    @patch("src.ai_analysis.load_dotenv")
+    @patch.dict(os.environ,{"OPENAI_API_KEY":"","REPORT_AI_REVIEW":"1"})
+    def test_missing_key(self, _):
+        self.assertIsNone(financial_review({}, {}, None)[0])
+
+    @patch.dict(os.environ,{"OPENAI_API_KEY":"test","REPORT_AI_REVIEW":"1"})
+    @patch("src.ai_analysis.OpenAI",side_effect=OpenAIError("test"))
+    def test_failure_uses_single_cached_report(self, client):
+        sample.cache_clear()
+        try:
+            html = sample()
+            self.assertIn("Python 규칙 기반 분석",html)
+            self.assertIs(html,sample())
+            client.assert_called_once()
+        finally:
+            sample.cache_clear()

@@ -41,6 +41,11 @@ def live(code, day):
     return render(report(code,day),live_report=True)
 
 
+@lru_cache(maxsize=1)
+def sample():
+    return render(json.loads((ROOT/"data/kakao.json").read_text(encoding="utf8")))
+
+
 def search_page(body):
     css = (ROOT/"static/report.css").read_text(encoding="utf8")
     return env.get_template("search.html").render(css=css, body=body)
@@ -89,7 +94,7 @@ class Handler(BaseHTTPRequestHandler):
                 code = args.get("code",[""])[0]
                 if code and not re.fullmatch(r"\d{8}",code):
                     raise ValueError("기업 고유번호를 확인해 주세요.")
-                document = live(code,date.today()) if code else render(json.loads((ROOT/"data/kakao.json").read_text(encoding="utf8")))
+                document = live(code,date.today()) if code else sample()
                 pdf = export_pdf(document)
                 self.send_response(200)
                 self.send_header("Content-Type","application/pdf")
@@ -101,7 +106,7 @@ class Handler(BaseHTTPRequestHandler):
             if url.path == "/":
                 page = search_page('<a href="/sample">카카오 예시 보고서 보기</a>')
             elif url.path == "/sample":
-                page = render(json.loads((ROOT/"data/kakao.json").read_text(encoding="utf8")))
+                page = sample()
             elif url.path == "/search":
                 query = args.get("q", [""])[0].strip()
                 key = search_key(query)

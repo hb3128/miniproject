@@ -1,7 +1,8 @@
 from pathlib import Path
 from .analysis import FCF, FCF_MARGIN, calculate
-from .commentary import commentary, review_question
-from .guidelines import report_guidance
+from .commentary import commentary
+from .ai_analysis import financial_review
+from .guidelines import industry_group, report_guidance
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -44,7 +45,7 @@ def render(data, live_report=False, *, embedded=False):
     for period in data["periods"]:
         ratios = period["ratios"]
         if period["receipt"] and FCF not in ratios:
-            updated = calculate(period["current"], {}, {}, days=1, comparable=False)
+            updated = calculate(period["current"], {}, {}, days=1, comparable=False, securities=industry_group(data["company"].get("induty_code") or "") == "증권업 · 잠정 참고")
             ratios = {**ratios, FCF: updated[FCF], FCF_MARGIN: updated[FCF_MARGIN]}
         periods.append({**period, "ratios": ratios})
     data = {**data, "periods": periods}
@@ -57,8 +58,11 @@ def render(data, live_report=False, *, embedded=False):
     code = company.get("induty_code") or ""
     sector = industry.get(code,industry.get(code[:3],f"산업분류 {code}"))
     guide, rules = report_guidance(code)
-    analysis = commentary(periods, rules)
-    question = review_question(data,analysis) if live_report else None
+    analysis = commentary(periods, rules, data.get("financial_evidence", ()), guide)
+    ai_notes, reason = financial_review(data, analysis, guide)
+    analysis["mode"] = "AI 분석" if ai_notes else f"Python 규칙 기반 분석 · {reason}"
+    if ai_notes:
+        analysis["notes"] = ai_notes
     return env.get_template("report.html").render(**data,live_report=live_report,embedded=embedded,latest=latest,charts=charts,fmt=fmt,
-              analysis=analysis,question=question,guide=guide,fcf_keys=[FCF, FCF_MARGIN],
+              analysis=analysis,guide=guide,fcf_keys=[FCF, FCF_MARGIN],
               value=value,main=MAIN,sector=sector,css=(ROOT/"static/report.css").read_text(encoding="utf8"))
