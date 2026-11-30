@@ -1,6 +1,6 @@
 <!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{{ company.stock_name or company.corp_name }} · 기업재무분석</title><style>{{ css|safe }}</style>
 <body class="report-screen">
-{% if not embedded %}<nav class="report-toolbar" aria-label="보고서 도구"><a class="brand home-link" href="/" aria-label="공시분석실 홈"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19h16M7 15v-4m5 4V6m5 9V9"/></svg>공시분석실</a>{% include 'company_search.html' %}<div class="toolbar-actions"><a class="download" href="/pdf{% if live_report %}?code={{ company.corp_code }}{% endif %}">PDF 다운로드 ↓</a><button onclick="window.print()">인쇄</button></div></nav>{% endif %}
+{% if not embedded %}<nav class="report-toolbar" aria-label="보고서 도구">{% include 'home_link.html' %}{% include 'company_search.html' %}<div class="toolbar-actions"><a class="download" href="/pdf{% if live_report %}?code={{ company.corp_code }}{% endif %}">PDF 다운로드 ↓</a><button onclick="window.print()">인쇄</button></div></nav>{% endif %}
 <main class="report-sheet"><header class="report-header"><div><small>기업 재무분석보고서</small><h1>{{ company.stock_name or company.corp_name }}</h1><p>{{ sector }}　·　{{ company.stock_code or company.corp_code }}　·　{{ scope }}재무제표</p></div><div class="date">분석 기준일 <b>{{ cutoff }}</b></div></header>
 <div class="report-layout">
 <aside class="report-sidebar" aria-label="보고서 탐색">

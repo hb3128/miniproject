@@ -10,6 +10,8 @@ let timer;
 let request;
 let candidates = [];
 let selected = -1;
+let composing = false;
+let pendingQuery = "";
 
 field.setAttribute("role", "combobox");
 field.setAttribute("aria-autocomplete", "list");
@@ -24,6 +26,7 @@ function showPopup(visible) {
 function closePopup() {
     clearTimeout(timer);
     request?.abort();
+    pendingQuery = "";
     candidates = [];
     selected = -1;
     list.replaceChildren();
@@ -55,8 +58,6 @@ function highlight(index) {
 async function loadCandidates(query) {
     const controller = new AbortController();
     request = controller;
-    status.textContent = "기업 후보를 찾는 중…";
-    showPopup(true);
     try {
         const response = await fetch("/suggest?" + new URLSearchParams({q: query}), {
             signal: controller.signal,
@@ -66,6 +67,7 @@ async function loadCandidates(query) {
         if (controller.signal.aborted) return;
         if (!response.ok) {
             status.textContent = data.message;
+            showPopup(true);
             return;
         }
         candidates = data.companies;
@@ -86,27 +88,42 @@ async function loadCandidates(query) {
             return option;
         });
         list.replaceChildren(...options);
+        showPopup(true);
     } catch (error) {
-        if (!controller.signal.aborted) status.textContent = "기업 후보를 불러올 수 없습니다. 다시 검색해 주세요.";
+        if (!controller.signal.aborted) {
+            status.textContent = "기업 후보를 불러올 수 없습니다. 다시 검색해 주세요.";
+            showPopup(true);
+        }
     }
 }
 
 function queueSearch() {
-    closePopup();
     const query = field.value.trim();
-    if (query) timer = setTimeout(() => loadCandidates(query), 100);
+    if (query && query === pendingQuery) return;
+    closePopup();
+    pendingQuery = query;
+    if (query) timer = setTimeout(() => loadCandidates(query), 55);
 }
 
-field.addEventListener("compositionstart", closePopup);
-field.addEventListener("compositionend", queueSearch);
+field.addEventListener("compositionstart", () => {
+    composing = true;
+    // Keep the last committed suggestions visible until the syllable is committed.
+    clearTimeout(timer);
+    request?.abort();
+    pendingQuery = "";
+});
+field.addEventListener("compositionend", () => {
+    composing = false;
+    queueSearch();
+});
 field.addEventListener("input", event => {
-    if (!event.isComposing) queueSearch();
+    if (!composing && !event.isComposing) queueSearch();
 });
 search.addEventListener("submit", () => {
     showLoading("기업을 검색하고 있습니다. 일치하는 기업이 하나면 보고서를 불러옵니다.");
 });
 field.addEventListener("keydown", event => {
-    if (event.isComposing || event.keyCode === 229) return;
+    if (composing || event.isComposing || event.keyCode === 229) return;
     if (event.key === "Escape" || event.key === "Tab") {
         if (event.key === "Escape" && !popup.hidden) event.preventDefault();
         closePopup();

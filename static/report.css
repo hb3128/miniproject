@@ -126,7 +126,6 @@ button { cursor: pointer; }
 .lookup-results:empty { display: none; }
 .lookup-results h2 { font-size: 18px; margin: 0 0 10px; }
 .lookup-results .candidate { display: block; text-decoration: none; }
-.sample-link { display: inline-block; font-weight: 600; font-size: 14px; }
 .lookup-error { color: #991b1b; background: #fef2f2; border-left: 3px solid var(--risk); padding: 10px 14px; }
 .service-features { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 24px; padding: 24px 0 0; margin: 28px 0 0; border-top: 1px solid var(--line); list-style: none; }
 .service-features li { display: flex; align-items: start; gap: 12px; color: var(--navy); }

@@ -10,10 +10,12 @@ from hashlib import sha256
 from html import escape
 from http.client import HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from threading import Lock
+from threading import Lock, Thread
 from unicodedata import normalize
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 from urllib.request import urlopen
+
+from bs4 import BeautifulSoup, SoupStrainer
 
 from .disclosures import companies, report
 from .pdf_export import export_pdf
@@ -36,12 +38,27 @@ def search_key(text):
     return "".join(normalize("NFKC", text).casefold().split())
 
 
-def company_matches(query):
+@lru_cache(maxsize=1)
+def company_index(day):
+    return [(name, code, stock, search_key(name))
+            for name, code, stock in companies(day)]
+
+
+def current_index():
     with company_list_lock:
-        directory = companies(date.today())
+        return company_index(date.today())
+
+
+def warm_index():
+    try:
+        current_index()
+    except Exception:
+        pass  # A search retries the download and reports errors through the normal route.
+
+
+def company_matches(query):
     matches = []
-    for name, code, stock in directory:
-        key = search_key(name)
+    for name, code, stock, key in current_index():
         if query in key or code.startswith(query) or (stock and stock.startswith(query)):
             exact = query in (key, code, stock)
             prefix = key.startswith(query) or bool(stock and stock.startswith(query))
@@ -131,13 +148,16 @@ class Handler(BaseHTTPRequestHandler):
                 pdf = export_pdf(document)
                 self.send_response(200)
                 self.send_header("Content-Type","application/pdf")
-                self.send_header("Content-Disposition",f'attachment; filename="financial-report-{code or "00258801"}.pdf"')
+                heading = BeautifulSoup(document, "html.parser", parse_only=SoupStrainer("h1")).h1
+                name = re.sub(r'[<>:"/\\|?*\x00-\x1f\x7f]', "_", heading.get_text())
+                filename = quote(f"{name}_기업분석보고서.pdf", safe="")
+                self.send_header("Content-Disposition", f"""attachment; filename="report.pdf"; filename*=UTF-8''{filename}""")
                 self.send_header("Content-Length",str(len(pdf)))
                 self.end_headers()
                 self.wfile.write(pdf)
                 return
             if url.path == "/":
-                page = search_page('<a class="sample-link" href="/sample">카카오 예시 보고서 보기 ↗</a>', is_home=True)
+                page = search_page("", is_home=True)
             elif url.path == "/sample":
                 page = sample()
             elif url.path == "/search":
@@ -211,6 +231,7 @@ def serve(port, open_browser=False):
         else:
             break
     with server:
+        Thread(target=warm_index, daemon=True).start()
         server.source_version = version
         url = f"http://127.0.0.1:{server.server_port}"
         print(url,flush=True)

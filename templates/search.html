@@ -1,7 +1,7 @@
 <!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>기업 검색</title><style>{{ css|safe }}</style>
 <body class="search-screen">
 <header class="site-header">
-  <a class="brand" href="/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19h16M7 15v-4m5 4V6m5 9V9"/></svg>공시분석실</a>
+  {% include 'home_link.html' %}
   {% if not is_home %}<a class="header-link" href="/">검색 홈</a>{% endif %}
 </header>
 <main class="lookup">
@@ -12,7 +12,7 @@
   <div class="lookup-panel">
     <label for="company-query">기업명 또는 종목코드</label>
     {% include 'company_search.html' %}
-    <div class="lookup-results{% if has_error %} lookup-error{% endif %}"{% if has_error %} role="alert"{% endif %}>{{ body|safe }}</div>
+    {% if body %}<div class="lookup-results{% if has_error %} lookup-error{% endif %}"{% if has_error %} role="alert"{% endif %}>{{ body|safe }}</div>{% endif %}
   </div>
   {% if is_home %}
   <ul class="service-features" aria-label="주요 기능">
