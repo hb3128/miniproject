@@ -96,13 +96,18 @@ def accounts(rows):
     return current, prior, evidence
 
 
+@lru_cache(maxsize=8)
+def filing_xml(receipt):
+    with fetch("document.xml", rcept_no=receipt) as archive:
+        return archive.read(receipt + ".xml").decode("utf8")
+
+
 @lru_cache(maxsize=32)
 def filing(receipt):
     start = end = None
     try:
-        with fetch("document.xml", rcept_no=receipt) as archive:
-            raw = archive.read(receipt + ".xml").decode("utf8")
-            doc = BeautifulSoup(raw[raw.find("<DOCUMENT"):], "html.parser")
+        raw = filing_xml(receipt)
+        doc = BeautifulSoup(raw[raw.find("<DOCUMENT"):], "html.parser")
         dates = [doc.find(attrs={"aunit": key}) for key in ("PERIODFROM", "PERIODTO")]
         if all(dates):
             start, end = (date.fromisoformat(tag["aunitvalue"]) for tag in dates)

@@ -6,6 +6,7 @@ from .commentary import annual_pair, commentary
 from .ai_analysis import financial_review
 from .guidelines import industry_group, report_guidance
 from .report_summary import report_summary
+from .report_sections import report_sections
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -204,10 +205,11 @@ def render(data, live_report=False, *, embedded=False):
             for note in analysis["notes"]
         ]
     review = report_summary(latest, analysis, guide)
+    section_analysis = report_sections(data, review, guide, live_report=live_report, analysis=analysis)
     definitions, ratio_groups, area_charts = ratio_display(periods)
     established, closing_month = company_dates(company)
     return env.get_template("report.html").render(**data,live_report=live_report,embedded=embedded,latest=latest,charts=charts,fmt=fmt,
-              analysis=analysis,review=review,guide=guide,fcf_keys=[FCF, FCF_MARGIN],
+              analysis=analysis,review=review,section_analysis=section_analysis,guide=guide,fcf_keys=[FCF, FCF_MARGIN],
               value=value,main=MAIN,sector=sector,kpis=headline_metrics(periods),area_charts=area_charts,
               ratio_definitions=definitions,ratio_groups=ratio_groups,established=established,closing_month=closing_month,
               analysis_lead=analysis_lead,narrative=lambda text:report_text(text,periods),source_label=source_label,

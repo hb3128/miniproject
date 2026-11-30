@@ -25,7 +25,8 @@ def ratio_note_items(subject, table, rows, scale):
         if ("금융수익및금융비용" in head or "금융비용의구성" in head or "금융비용의내역" in head):
             if name in {"이자비용", "이자비용(금융원가)", "이자비용(금융비용)"}:
                 yield "이자비용", label, abs(value)
-        if name in {"차입금및사채에대한이자비용(리스제외)", "리스부채를제외한차입금및사채의이자비용"}:
+        if name in {"차입금및사채에대한이자비용(리스제외)", "리스부채를제외한차입금및사채의이자비용",
+                    "차입금및사채이자비용(리스부채제외)"}:
             yield "산정 대상 차입금에 해당하는 이자비용", label, abs(value)
         if "장부금액" in head and name in {"차입금및사채", "사채및차입금"} and len(row) == 2 and value >= 0:
             yield "이자부차입금", label, value
@@ -35,7 +36,10 @@ def ratio_note_items(subject, table, rows, scale):
             scopes = {key: "전체", "단기"+key: "유동", "유동"+key: "유동", "장기"+key: "비유동", "비유동"+key: "비유동"}
             if name in scopes and value >= 0 and rows[0][-1:] in (["공시금액"], ["장부금액"]):
                 yield f"{scopes[name]} {key}", label, value
-        if name in {"매입채무에대응하는매입액", "매입채무와동일범위의매입액"} and value >= 0:
+        aligned_purchases = name in {"매입채무에대응하는매입액", "매입채무와동일범위의매입액"}
+        credit_purchases = ("매입채무" in head and "매입액" in head and name in ("신용매입액", "외상매입액")
+                            and any(len(item) == 2 and compact(item[0]) == "매입채무" for item in rows))
+        if (aligned_purchases or credit_purchases) and value >= 0:
             yield "매입액", label, value
         if "이자지급" in head and name in {"실제이자지급액", "이자지급액합계"}:
             yield "실제 이자지급액", label, abs(value)
@@ -43,8 +47,10 @@ def ratio_note_items(subject, table, rows, scale):
             if "이자지급" in head and name in {kind+"활동이자지급액", "이자지급("+kind+")"}:
                 yield f"{kind} 이자지급액", label, abs(value)
 
-    bond_rows = {compact(row[0]): amount(row[-1], scale) for row in rows if len(row) > 1
-                 and compact(row[0]) in ("사채", "차감:유동성사채", "비유동성사채")}
+    bond_labels = {"사채", "차감:유동성사채", "비유동성사채"}
+    bond_rows = {("사채" if compact(row[0]) == "계" else compact(row[0])): amount(row[-1], scale)
+                 for row in rows if len(row) > 1 and (compact(row[0]) in bond_labels or
+                                                     (compact(row[0]) == "계" and "사채" in head))}
     if set(bond_rows) == {"사채", "차감:유동성사채", "비유동성사채"} and None not in bond_rows.values():
         current = abs(bond_rows["차감:유동성사채"])
         if bond_rows["사채"] == current + bond_rows["비유동성사채"]:
@@ -148,7 +154,8 @@ def financial_notes(doc):
                     subject = earlier.split("당기", 1)[0].strip()
             ratio_subject = subject
             if not ratio_subject:
-                for previous in tables[max(0, index-7):index][::-1]:
+                previous_elements = (element for element in table.previous_siblings if getattr(element, "name", None))
+                for _, previous in zip(range(8), previous_elements):
                     candidate = previous.get_text(" ", strip=True)
                     if len(candidate) <= 85 and re.match(r"^\d+[.)]\s*", candidate):
                         ratio_subject = candidate

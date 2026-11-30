@@ -26,7 +26,22 @@
 </div>
 <p class="sources">{% for p in periods if p.receipt %}<a href="#filing-{{ p.year }}">{{ p.year }} 공시 근거</a>　{% endfor %}</p><div class="plots">{% for ch in charts[:2] %}{% include 'chart.html' %}{% endfor %}</div></section>
 <section id="company-overview"><h2>기업 개요</h2><div class="company-facts">{% for label,item in [('법인명',company.corp_name),('대표자',company.ceo_nm),('설립일',established),('결산월',closing_month),('고유번호',company.corp_code)] %}<dl><dt>{{ label }}</dt><dd>{{ item }}</dd></dl>{% endfor %}</div><h3>핵심 재무지표</h3><div class="company-facts">{% for k in ['매출액영업이익률','유동비율','부채비율','자기자본순이익률'] %}<dl><dt>{{ k }}</dt><dd>{{ fmt(value(latest,k),'%') }}{% if value(latest,k) is not none %}%{% endif %}</dd></dl>{% endfor %}</div></section>
-<section id="industry"><h2>산업 및 사업 분석</h2>{% if guide %}<p class="review"><b>{{ guide[0] }} · 분석 질문</b>　{{ guide[1] }}</p>{% endif %}<p>{{ excerpt or '사업 개요의 자동 발췌가 어려워 사업보고서 원문 확인이 필요합니다.' }}</p>{% if business_evidence %}<details class="print-evidence"><summary>사업보고서 발췌 {{ business_evidence|length }}건</summary><div class="detail-content">{% for item in business_evidence %}<h4>{{ item.title }}</h4><p>{{ item.text }}</p>{% endfor %}</div></details>{% endif %}<a href="https://dart.fss.or.kr/dsaf001/main.do?rcpNo={{ latest.receipt }}">사업보고서 · 사업의 내용 ↗</a></section>
+{% macro section_sources(web, filing_headings) -%}
+  {% if filing_headings and latest.receipt %}<small><a href="#filing-{{ latest.year }}">사업보고서</a> · {{ filing_headings|join(' / ') }}</small>{% endif %}
+  {% for source in web %}<small> · <a href="{{ source.url }}">{{ source.title }} ({{ source.published }})</a></small>{% endfor %}
+{%- endmacro %}
+<section id="industry"{% if section_analysis.get("_fallback") %} data-analysis-mode="fallback"{% endif %}>
+<h2>산업 및 사업 분석</h2>
+{% if section_analysis.get("_fallback") %}<p class="note">자동 분석을 완성하지 못한 항목에는 확보된 공시 발췌와 재무 분석을 표시합니다.</p>{% endif %}
+{% for fields, web, filing_headings in section_analysis.get("industry", []) %}
+<p><b>{{ ["사업 구조 및 핵심 수익원", "산업 특성 및 최신 시장 이슈", "시장 지위 및 핵심 경쟁력"][loop.index0] }}</b>　{{ fields[0] }} <span class="sources">{{ section_sources(web, filing_headings) }}</span></p>
+{% else %}
+<p>산업 및 사업 분석 문단을 작성할 근거 또는 생성 결과를 확보하지 못했습니다.</p>
+{% endfor %}
+{% if business_evidence %}<details class="print-evidence"><summary>사업보고서 발췌 {{ business_evidence|length }}건</summary><div class="detail-content">{% for item in business_evidence %}<h4>{{ item.title }}</h4><p>{{ item.text }}</p>{% endfor %}</div></details>{% endif %}
+{% if excerpt and not business_evidence %}<details class="print-evidence"><summary>사업보고서 발췌</summary><div class="detail-content"><p>{{ excerpt }}</p></div></details>{% endif %}
+{% if latest.receipt %}<a href="https://dart.fss.or.kr/dsaf001/main.do?rcpNo={{ latest.receipt }}">사업보고서 · 회사의 개요 및 사업의 내용 ↗</a>{% endif %}
+</section>
 {% macro table(keys,ratios=false) %}<div class="table-scroll" tabindex="0" role="region" aria-label="{{ keys|first }} 등 연도별 비교표"><table><thead><tr><th scope="col">항목</th>{% for p in periods %}<th scope="col">{{ p.year }}</th>{% endfor %}</tr></thead><tbody>{% for k in keys %}<tr><th scope="row">{{ k }}{% if ratios %} ({{ latest.ratios[k].단위 }}){% endif %}</th>{% for p in periods %}<td>{{ fmt(value(p,k), latest.ratios[k].단위 if ratios else '억원') }}</td>{% endfor %}</tr>{% endfor %}</tbody></table></div>{% endmacro %}
 <section id="statements"><h2>재무제표 분석 <small>{{ scope }} · 억 원</small></h2>{% for line in analysis.statements %}<p>{{ line }}</p>{% else %}<p>비교 가능한 두 사업연도의 계정이 필요합니다.</p>{% endfor %}{{ table(main) }}</section>
 <section id="ratios"><h2>재무비율 분석</h2><p class="note">{{ analysis.mode }}</p><div class="ratio-readings">
@@ -83,11 +98,17 @@
 </section>
 <section id="opinion">
 <h2>종합 의견</h2>
-<p class="opinion-judgment">{{ review.judgment|join(" ") }}</p>
+{% for fields, web, filing_headings in section_analysis.get("opinion", []) %}
+<p class="opinion-judgment">{{ fields[0] }} <span class="sources">{{ section_sources(web, filing_headings) }}</span></p>
+{% else %}<p class="opinion-judgment">{{ "검증된 선행 분석을 바탕으로 종합 의견을 생성하지 못했습니다." if live_report else review.judgment|join(" ") }}</p>{% endfor %}
 <h3>향후 모니터링</h3>
 <div class="table-scroll" tabindex="0" role="region" aria-label="향후 모니터링 표">
 <table class="monitoring-table"><thead><tr><th scope="col">확인 항목</th><th scope="col">확인 목적</th></tr></thead><tbody>
-{% for item, purpose in review.monitoring %}<tr><th scope="row">{{ item }}</th><td>{{ purpose }}</td></tr>{% endfor %}
+{% for fields, web, filing_headings in section_analysis.get("monitoring", []) %}
+<tr><th scope="row">{{ fields[0] }}</th><td>{{ fields[1] }} <span class="sources">{{ section_sources(web, filing_headings) }}</span></td></tr>
+{% else %}
+{% if live_report %}<tr><th scope="row">생성 결과 없음</th><td>공시와 재무 분석에 근거한 모니터링 항목을 확보하지 못했습니다.</td></tr>{% else %}{% for item, purpose in review.monitoring %}<tr><th scope="row">{{ item }}</th><td>{{ purpose }}</td></tr>{% endfor %}{% endif %}
+{% endfor %}
 </tbody></table>
 </div>
 {% if review.limits %}<h3>분석의 한계</h3><ul class="analysis-limits">{% for limit in review.limits %}<li>{{ limit }}</li>{% endfor %}</ul>{% endif %}

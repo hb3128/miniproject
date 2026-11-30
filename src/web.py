@@ -1,14 +1,19 @@
 """Local corporate research web app."""
 import json
 import re
+import socket
 import webbrowser
 from datetime import date
+from errno import EADDRINUSE
 from functools import lru_cache
+from hashlib import sha256
 from html import escape
+from http.client import HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Lock
 from unicodedata import normalize
 from urllib.parse import parse_qs, urlsplit
+from urllib.request import urlopen
 
 from .disclosures import companies, report
 from .pdf_export import export_pdf
@@ -16,6 +21,15 @@ from .report import ROOT, env, render
 
 
 company_list_lock = Lock()
+VERSION_PATH = "/__app_version"
+
+
+class LocalServer(ThreadingHTTPServer):
+    def server_bind(self):
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.allow_reuse_address = False
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
 
 
 def search_key(text):
@@ -36,9 +50,23 @@ def company_matches(query):
     return matches
 
 
-@lru_cache(maxsize=24)
+class IncompleteReport(Exception):
+    """Return usable report HTML without storing it in the complete-report cache."""
+
+
 def live(code, day):
-    return render(report(code,day),live_report=True)
+    try:
+        return complete_report(code, day)
+    except IncompleteReport as report_result:
+        return report_result.args[0]
+
+
+@lru_cache(maxsize=24)
+def complete_report(code, day):
+    page = render(report(code, day), live_report=True)
+    if 'data-analysis-mode="fallback"' in page:
+        raise IncompleteReport(page)
+    return page
 
 
 @lru_cache(maxsize=1)
@@ -56,6 +84,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(payload)))
+        if content_type.startswith("text/html") or self.path == VERSION_PATH:
+            self.send_header("Cache-Control", "no-store")
         self.end_headers()
         try:
             self.wfile.write(payload)
@@ -81,6 +111,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         url = urlsplit(self.path)
         args = parse_qs(url.query)
+        if url.path == VERSION_PATH:
+            self.send_content(200, "text/plain; charset=ascii", self.server.source_version)
+            return
         if url.path == "/static/company-search.js":
             self.send_content(200, "text/javascript; charset=utf-8",
                               (ROOT / "static/company-search.js").read_bytes())
@@ -136,8 +169,49 @@ class Handler(BaseHTTPRequestHandler):
         self.send_content(status, "text/html; charset=utf-8", page.encode("utf8"))
 
 
+def source_version():
+    digest = sha256(str(ROOT).casefold().encode("utf-8"))
+    paths = [ROOT / name for name in ("main.py", "재무비율.txt", "산업별 분석가이드라인.md", "재무분석 가이드라인.md")]
+    for directory, pattern in (("src", "*.py"), ("templates", "*.html"), ("static", "*")):
+        paths.extend(path for path in (ROOT / directory).glob(pattern) if path.is_file())
+    for path in sorted(paths):
+        if path.is_file():
+            digest.update(path.relative_to(ROOT).as_posix().encode("utf-8"))
+            digest.update(sha256(path.read_bytes()).digest())
+    return digest.hexdigest().encode("ascii")
+
+
+def matching_server(url, version):
+    try:
+        with urlopen(url.rstrip("/") + VERSION_PATH, timeout=1) as response:
+            return response.read(len(version) + 1) == version
+    except (OSError, HTTPException):
+        return False
+
+
 def serve(port, open_browser=False):
-    with ThreadingHTTPServer(("127.0.0.1",port),Handler) as server:
+    version = source_version()
+    ports = [port]
+    if open_browser and port:
+        ports.extend(range(port + 1, min(port + 10, 65536)))
+        ports.append(0)
+    for candidate in ports:
+        try:
+            server = LocalServer(("127.0.0.1", candidate), Handler)
+        except OSError as error:
+            if not open_browser or not candidate or (
+                error.errno != EADDRINUSE and getattr(error, "winerror", None) not in (10048, 10013)
+            ):
+                raise
+            url = f"http://127.0.0.1:{candidate}/"
+            if matching_server(url, version):
+                print(url, flush=True)
+                webbrowser.open(url)
+                return
+        else:
+            break
+    with server:
+        server.source_version = version
         url = f"http://127.0.0.1:{server.server_port}"
         print(url,flush=True)
         if open_browser:
