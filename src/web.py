@@ -99,7 +99,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.write(pdf)
                 return
             if url.path == "/":
-                page = search_page('<a href="/sample">카카오 예시 보고서 보기</a>')
+                page = search_page('<a class="sample-link" href="/sample">카카오 예시 보고서 보기 ↗</a>')
             elif url.path == "/sample":
                 page = render(json.loads((ROOT/"data/kakao.json").read_text(encoding="utf8")))
             elif url.path == "/search":
