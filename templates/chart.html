@@ -1,1 +1,17 @@
-<figure><figcaption>{{ ch["keys"]|join(' · ') }} <small>{{ ch.unit }}</small></figcaption><svg viewBox="0 0 340 145" role="img" aria-label="{{ ch["keys"]|join(' 및 ') }} 3개년 추이"><line x1="12" x2="325" y1="{{ ch.zero }}" y2="{{ ch.zero }}" stroke="#9daec0"/>{% for b in ch.bars %}<rect x="{{ b.x-13 }}" y="{{ b.y }}" width="26" height="{{ b.h }}" fill="{{ '#21477d' if b.series==0 else '#467cc5' }}"/><text x="{{ b.x }}" y="{{ b.label_y }}">{{ b.label }}</text>{% endfor %}{% for p in periods %}<text x="{{ 50+loop.index0*110 }}" y="141">{{ p.year }}</text>{% endfor %}</svg>{% if ch["keys"]|length>1 %}<small>■ 당기순이익　<span>■ 영업활동현금흐름</span></small>{% endif %}</figure>
+<figure class="chart{% if ch.compact %} compact-chart{% endif %}">
+  <figcaption>{{ ch["keys"]|join(' · ') }} <small>{{ ch.unit }}</small></figcaption>
+  <svg viewBox="0 0 380 {{ 114 if ch.compact else 152 }}" role="img" aria-label="{{ ch["keys"]|join(' 및 ') }} 연도별 추이, 단위 {{ ch.unit }}">
+    <line class="chart-axis" x1="35" x2="345" y1="{{ ch.zero }}" y2="{{ ch.zero }}"/>
+    <text class="chart-label" x="21" y="{{ ch.zero+3 }}">0</text>
+    {% for x1,y1,x2,y2 in ch.segments %}<line class="chart-line" x1="{{ x1 }}" y1="{{ y1 }}" x2="{{ x2 }}" y2="{{ y2 }}"/>{% endfor %}
+    {% for b in ch.bars %}
+      {% if b.present %}
+        {% if ch.line %}<circle class="chart-series series-{{ b.series }}{% if ch.compact and b.latest %} chart-latest{% endif %}" cx="{{ b.x }}" cy="{{ b.y }}" r="{{ 5 if ch.compact and b.latest else 4 }}"/>
+        {% else %}<rect class="chart-series series-{{ b.series }}" x="{{ b.x-11 }}" y="{{ b.rect_y }}" width="22" height="{{ b.h }}" rx="2"/>{% endif %}
+      {% endif %}
+      <text{% if ch.compact and b.latest %} class="chart-latest-value"{% endif %} x="{{ b.x }}" y="{{ b.label_y }}">{{ b.label }}</text>
+    {% endfor %}
+    {% for x,year in ch.years %}<text class="chart-label" x="{{ x }}" y="{{ 108 if ch.compact else 145 }}">{{ year }}년</text>{% endfor %}
+  </svg>
+  {% if ch["keys"]|length>1 %}<div class="chart-legend">{% for name in ch["keys"] %}<span><i class="series-{{ loop.index0 }}" aria-hidden="true"></i>{{ name }}</span>{% endfor %}</div>{% endif %}
+</figure>

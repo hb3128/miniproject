@@ -1,32 +1,115 @@
 <!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{{ company.stock_name or company.corp_name }} · 기업재무분석</title><style>{{ css|safe }}</style>
-{% if not embedded %}<nav class="report-toolbar" aria-label="보고서 도구"><a class="home-link" href="/">홈</a>{% include 'company_search.html' %}<div class="toolbar-actions"><a class="download" href="/pdf{% if live_report %}?code={{ company.corp_code }}{% endif %}">PDF 다운로드 ↓</a><button onclick="window.print()">인쇄</button></div></nav>{% endif %}
+<body class="report-screen">
+{% if not embedded %}<nav class="report-toolbar" aria-label="보고서 도구"><a class="brand home-link" href="/" aria-label="공시분석실 홈"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19h16M7 15v-4m5 4V6m5 9V9"/></svg>공시분석실</a>{% include 'company_search.html' %}<div class="toolbar-actions"><a class="download" href="/pdf{% if live_report %}?code={{ company.corp_code }}{% endif %}">PDF 다운로드 ↓</a><button onclick="window.print()">인쇄</button></div></nav>{% endif %}
 <main class="report-sheet"><header class="report-header"><div><small>기업 재무분석보고서</small><h1>{{ company.stock_name or company.corp_name }}</h1><p>{{ sector }}　·　{{ company.stock_code or company.corp_code }}　·　{{ scope }}재무제표</p></div><div class="date">분석 기준일 <b>{{ cutoff }}</b></div></header>
+<div class="report-layout">
+<aside class="report-sidebar" aria-label="보고서 탐색">
+<details class="contents-toggle" open><summary>보고서 목차</summary>
 <nav class="report-contents" aria-label="보고서 목차">
   <a href="#overview">종합 요약</a><a href="#company-overview">기업 개요</a><a href="#industry">산업 및 사업</a>
   <a href="#statements">재무제표</a><a href="#ratios">재무비율</a><a href="#cash-flow">현금흐름</a>
   <a href="#risk">재무 종합분석</a><a href="#opinion">종합 의견</a><a href="#sources">출처</a>
-</nav>
+</nav></details></aside>
 <div class="report-body">
-<div class="grid"><article><section id="overview"><h2>종합 분석 요약</h2>
-{% set profit=value(latest,'영업이익') %}{% set cash=value(latest,'영업활동현금흐름') %}
-<h3>{{ latest.year }}년 {% if profit is not none %}영업{{ '이익' if profit>=0 else '손실' }} {{ fmt(profit|abs) }}억 원{% else %}영업실적 확인 필요{% endif %}</h3>
-<p>{{ analysis.summary }}</p><p><b>함께 볼 지표</b>　{{ analysis.risk }}</p>
+<section id="overview"><h2>종합 분석 요약 <small>{{ latest.year }}년</small></h2>
+<div class="kpi-grid" aria-label="핵심 재무지표">
+{% for metric in kpis %}
+<div class="kpi"><div>{{ metric.name }}</div><strong>{{ metric.value }}{% if metric.value != "—" %}<span>{{ metric.unit }}</span>{% endif %}</strong>
+{% if metric.delta is not none %}<small>{{ metric.basis }} {{ metric.delta }}</small>{% else %}<small>전년 비교 자료 부족</small>{% endif %}</div>
+{% endfor %}
+</div>
+<p class="note kpi-note">전기 비교열은 당기 공시에 제시된 전년 수치입니다. 표와 추이 그래프는 각 연도 당시 공시 금액을 표시합니다.</p>
+<div class="overview-analysis">
+{% for title, points, tone in review.overview %}
+<div class="overview-point {{ tone }}"><h3>{{ title }}</h3><ul>{% for point in points %}<li>{{ point }}</li>{% endfor %}</ul></div>
+{% endfor %}
+</div>
 <p class="sources">{% for p in periods if p.receipt %}<a href="#filing-{{ p.year }}">{{ p.year }} 공시 근거</a>　{% endfor %}</p><div class="plots">{% for ch in charts[:2] %}{% include 'chart.html' %}{% endfor %}</div></section>
-</article>
-<aside id="company-overview"><h2>기업 개요</h2>{% for label,item in [('법인명',company.corp_name),('대표자',company.ceo_nm),('설립일',company.est_dt),('결산월',company.acc_mt),('고유번호',company.corp_code)] %}<dl><dt>{{ label }}</dt><dd>{{ item }}</dd></dl>{% endfor %}<h2>핵심 재무지표</h2>{% for k in ['매출액영업이익률','유동비율','부채비율','자기자본순이익률'] %}<dl><dt>{{ k }}</dt><dd>{{ fmt(value(latest,k),'%') }}%</dd></dl>{% endfor %}</aside></div>
-<section id="industry"><h2>산업 및 사업 분석</h2>{% if guide %}<p class="review"><b>{{ guide[0] }} · 분석 질문</b>　{{ guide[1] }}</p>{% endif %}<p>{{ excerpt or '사업 개요의 자동 발췌가 어려워 사업보고서 원문 확인이 필요합니다.' }}</p>{% for item in business_evidence|default([]) %}<h4>{{ item.title }}</h4><p>{{ item.text }}</p>{% endfor %}<a href="https://dart.fss.or.kr/dsaf001/main.do?rcpNo={{ latest.receipt }}">사업보고서 · 사업의 내용 ↗</a></section>
-{% macro table(keys,ratios=false) %}<div class="table-scroll"><table><thead><tr><th>항목</th>{% for p in periods %}<th>{{ p.year }}</th>{% endfor %}</tr></thead><tbody>{% for k in keys %}<tr><th>{{ k }}{% if ratios %} ({{ latest.ratios[k].단위 }}){% endif %}</th>{% for p in periods %}<td>{{ fmt(value(p,k), latest.ratios[k].단위 if ratios else '억원') }}</td>{% endfor %}</tr>{% endfor %}</tbody></table></div>{% endmacro %}
+<section id="company-overview"><h2>기업 개요</h2><div class="company-facts">{% for label,item in [('법인명',company.corp_name),('대표자',company.ceo_nm),('설립일',established),('결산월',closing_month),('고유번호',company.corp_code)] %}<dl><dt>{{ label }}</dt><dd>{{ item }}</dd></dl>{% endfor %}</div><h3>핵심 재무지표</h3><div class="company-facts">{% for k in ['매출액영업이익률','유동비율','부채비율','자기자본순이익률'] %}<dl><dt>{{ k }}</dt><dd>{{ fmt(value(latest,k),'%') }}{% if value(latest,k) is not none %}%{% endif %}</dd></dl>{% endfor %}</div></section>
+<section id="industry"><h2>산업 및 사업 분석</h2>{% if guide %}<p class="review"><b>{{ guide[0] }} · 분석 질문</b>　{{ guide[1] }}</p>{% endif %}<p>{{ excerpt or '사업 개요의 자동 발췌가 어려워 사업보고서 원문 확인이 필요합니다.' }}</p>{% if business_evidence %}<details class="print-evidence"><summary>사업보고서 발췌 {{ business_evidence|length }}건</summary><div class="detail-content">{% for item in business_evidence %}<h4>{{ item.title }}</h4><p>{{ item.text }}</p>{% endfor %}</div></details>{% endif %}<a href="https://dart.fss.or.kr/dsaf001/main.do?rcpNo={{ latest.receipt }}">사업보고서 · 사업의 내용 ↗</a></section>
+{% macro table(keys,ratios=false) %}<div class="table-scroll" tabindex="0" role="region" aria-label="{{ keys|first }} 등 연도별 비교표"><table><thead><tr><th scope="col">항목</th>{% for p in periods %}<th scope="col">{{ p.year }}</th>{% endfor %}</tr></thead><tbody>{% for k in keys %}<tr><th scope="row">{{ k }}{% if ratios %} ({{ latest.ratios[k].단위 }}){% endif %}</th>{% for p in periods %}<td>{{ fmt(value(p,k), latest.ratios[k].단위 if ratios else '억원') }}</td>{% endfor %}</tr>{% endfor %}</tbody></table></div>{% endmacro %}
 <section id="statements"><h2>재무제표 분석 <small>{{ scope }} · 억 원</small></h2>{% for line in analysis.statements %}<p>{{ line }}</p>{% else %}<p>비교 가능한 두 사업연도의 계정이 필요합니다.</p>{% endfor %}{{ table(main) }}</section>
-<section id="ratios"><h2>재무비율 분석</h2><p class="note">{{ analysis.mode }}</p><div class="ratio-readings">{% for n in analysis.notes %}<div class="reading"><h3>{{ n.title }}{% if n.fallback %} <small>규칙 기반 · {{ n.fallback }}</small>{% endif %}</h3><div><p>{{ n.observation }} <strong>{{ n.meaning }}</strong></p>{% if n.figures %}<p class="note"><b>근거 수치</b> {{ n.figures|join(" / ") }}</p>{% endif %}<p class="review">{{ n.question }}</p>{% if n.sources %}<p class="sources">{% for source in n.sources %}{% if not loop.first %} / {% endif %}{% if source.receipt %}<a href="#filing-{{ source.year }}">{{ source.text }}</a>{% else %}{{ source.text }}{% endif %}{% endfor %}</p>{% endif %}</div></div>{% endfor %}</div>
-{% set basic=[] %}{% set optional=[] %}{% for k,r in latest.ratios.items() %}{% if r.선택 %}{% set _=optional.append(k) %}{% elif k not in fcf_keys %}{% set _=basic.append(k) %}{% endif %}{% endfor %}{{ table(basic,true) }}
-<details><summary>선택 지표와 산출 근거</summary>{{ table(optional,true) }}{% for k,r in latest.ratios.items() %}<p class="note"><b>{{ k }}</b>　{{ r.산식 }}{% for p in periods %}{% set reason=p.ratios.get(k,{}).get('사유') %}{% if reason %} · {{ p.year }} {{ reason }}{% endif %}{% endfor %}</p>{% endfor %}</details></section>
+<section id="ratios"><h2>재무비율 분석</h2><p class="note">{{ analysis.mode }}</p><div class="ratio-readings">
+{% for n in analysis.notes %}
+<div class="reading">
+  <h3>{{ n.title }}{% if n.fallback %} <small>규칙 기반 · {{ n.fallback }}</small>{% endif %}</h3>
+  {% set trends = area_charts[n.title] %}
+  {% if trends.charts %}<div class="ratio-charts">{% for ch in trends.charts %}{% include 'chart.html' %}{% endfor %}</div>{% endif %}
+  {% if trends.reasons %}<p class="note chart-coverage">{{ trends.reasons|join(" / ") }}</p>{% endif %}
+  {% set lead, body = analysis_lead(narrative(n.observation)) %}
+  <div class="reading-copy"><p><strong class="reading-lead">{{ lead }}</strong>{{ body }} <strong>{{ narrative(n.meaning) }}</strong></p>
+  {% if n.figures %}<p class="figures"><b>근거 수치</b> {{ n.figures|join(" / ") }}</p>{% endif %}</div>
+  {% if n.question %}<p class="review"><b>추가 확인</b>　{{ narrative(n.question) }}</p>{% endif %}
+  {% if n.sources %}<details class="print-evidence"><summary>분석 근거 및 공시 출처 <span>{{ n.sources|length }}건</span></summary><ul class="sources detail-content">{% for source in n.sources %}<li>{% if source.receipt %}<a href="#filing-{{ source.year }}">{{ source_label(source) }}</a><span class="source-detail"> · {{ source.text }}</span>{% else %}{{ source.text }}{% endif %}</li>{% endfor %}</ul></details>{% endif %}
+</div>
+{% endfor %}
+</div>
+<h3>재무비율 비교표</h3>
+<div class="table-scroll" tabindex="0" role="region" aria-label="분류별 재무비율 비교표">
+<table class="ratio-table">
+<thead><tr><th scope="col">재무지표</th>{% for p in periods %}<th scope="col">{{ p.year }}년</th>{% endfor %}</tr></thead>
+{% for group, keys in ratio_groups.items() if keys %}
+<tbody><tr class="ratio-group"><th scope="rowgroup" colspan="{{ periods|length+1 }}">{{ group }}</th></tr>
+{% for key in keys %}
+{% set unit=ratio_definitions[key].단위 %}
+<tr><th scope="row">{{ key }} ({{ unit }})</th>{% for p in periods %}
+{% set entry=p.ratios.get(key,{}) %}{% set amount=entry.get("값") %}
+<td{% if amount is none %} title="{{ entry.get('사유') or '공시 계정 또는 산출 결과 없음' }}"{% endif %}>{{ fmt(amount,unit) }}</td>
+{% endfor %}</tr>
+{% endfor %}</tbody>
+{% endfor %}
+</table></div>
+<details class="print-evidence"><summary>재무비율 산식과 산출 제한 사유</summary>
+{% for k,r in ratio_definitions.items() %}<p class="note"><b>{{ k }}</b>　{{ r.산식 }}{% for p in periods %}{% set reason=p.ratios.get(k,{}).get('사유') %}{% if reason %} · {{ p.year }}년 {{ reason }}{% endif %}{% endfor %}</p>{% endfor %}
+</details></section>
 {% macro note_analysis(item) %}
-{% if item %}<p>{{ item.text }}</p><p class="sources"><a href="#filing-{{ latest.year }}">{{ latest.year }}년 {{ scope }} 사업보고서 · {{ item.locations|join(' / ') }}</a></p>{% endif %}
+{% if item %}<p>{{ item.text }}</p><p class="sources"><a href="#filing-{{ latest.year }}">{{ latest.year }}년 {{ scope }} 사업보고서 주석</a><span class="source-detail"> · {{ item.locations|join(' / ') }}</span></p>{% endif %}
 {% endmacro %}
-<section id="cash-flow"><h2>현금흐름 및 자금조달 분석</h2><div class="cash">{% set ch=charts[2] %}{% include 'chart.html' %}<p>{{ analysis.funding }}</p></div>{{ note_analysis(analysis.cash_explanation) }}{{ table(fcf_keys,true) }}<p class="note">{{ analysis.cash_check }}</p><p class="note">FCF는 영업활동현금흐름에서 실제 유형·무형자산 취득 현금지출을 뺀 금액입니다. 인수·금융자산 취득, 처분대금과 비현금 취득은 계산에서 제외합니다.</p>
+<section id="cash-flow"><h2>현금흐름 및 자금조달 분석</h2><div class="cash">{% set ch=charts[2] %}{% include 'chart.html' %}<div class="funding"><h3>투자 및 자금조달</h3><p>{{ analysis.funding }}</p></div></div>{{ note_analysis(analysis.cash_explanation) }}{{ table(fcf_keys,true) }}<p class="note">{{ analysis.cash_check }}</p><p class="note">FCF는 영업활동현금흐름에서 실제 유형·무형자산 취득 현금지출을 뺀 금액입니다. 인수·금융자산 취득, 처분대금과 비현금 취득은 계산에서 제외합니다.</p>
 {% for p in periods %}{% for k in fcf_keys %}{% set reason=p.ratios.get(k,{}).get('사유') %}{% if reason %}<p class="note">{{ p.year }}년 {{ k }} · {{ reason }}</p>{% endif %}{% endfor %}{% endfor %}</section>
-<section id="risk"><h2>재무 종합분석</h2>{% if analysis.profit_analysis %}<p>{{ analysis.profit_analysis }}</p><p class="sources"><a href="#filing-{{ latest.year }}">{{ latest.year }} 사업보고서 · 손익계산서</a></p>{% endif %}{{ note_analysis(analysis.segment) }}<p>{{ analysis.risk }}</p><p class="review"><b>추가 확인</b>　{{ analysis.follow }}</p>
+<section id="risk">
+<h2>재무 종합분석</h2>
+{% if analysis.profit_analysis or analysis.segment %}
+<h3>사업 실적과 수익성</h3>
+{% if analysis.profit_analysis %}<p>{{ analysis.profit_analysis }}</p><p class="sources"><a href="#filing-{{ latest.year }}">{{ latest.year }} 사업보고서 · 손익계산서</a></p>{% endif %}
+{{ note_analysis(analysis.segment) }}
+{% endif %}
+<h3>손익·현금·재무구조의 관계</h3>
+{% for paragraph in review.relationships %}<p>{{ paragraph }}</p>{% else %}<p>{{ analysis.risk }}</p>{% endfor %}
+{% if review.relationships %}<p class="sources"><a href="#filing-{{ latest.year }}">{{ latest.year }} 사업보고서 · 손익계산서, 현금흐름표, 재무상태표</a>{% if periods|length > 1 and periods[-2].receipt %} · <a href="#filing-{{ periods[-2].year }}">{{ periods[-2].year }} 비교 공시</a>{% endif %}</p>{% endif %}
+{% if analysis.cash_explanation %}<p class="sources"><a href="#cash-flow">영업현금 조정 분석과 공시 주석</a></p>{% endif %}
 {% for title, observation, checks, judgment in analysis.triggered %}<h3>{{ title }}</h3><p>{{ observation }}</p><p><b>대조할 자료</b>　{{ checks }}</p><p class="review"><b>해석 기준</b>　{{ judgment }}</p>{% endfor %}
-{% if guide %}<p class="review"><b>업종별 추가 검토</b>　{{ guide[2] }}</p>{% endif %}</section>
-<section id="opinion"><h2>종합 의견</h2><p><b>우선 검토할 항목 · {{ analysis.priority.title }}</b>　{{ analysis.priority.observation }} {{ analysis.priority.meaning }}</p><p>{{ analysis.priority.question }} 다음 공시에서는 영업이익의 변화가 실제 현금 유입으로 이어졌는지도 비교하세요.</p>{% if guide %}<p class="review"><b>다음 공시에서 확인할 자료</b>　{{ guide[3] }}</p>{% endif %}</section>
-<footer id="sources"><h2>자료 출처 및 분석 기준</h2><p>금융감독원 Open DART · 연간 사업보고서 · 원화 기준. 금액은 억 원으로 환산해 반올림했습니다. — 표시는 자료 누락 또는 산출 제한입니다.</p>{% for p in periods %}{% if p.receipt %}<p id="filing-{{ p.year }}"><a href="https://dart.fss.or.kr/dsaf001/main.do?rcpNo={{ p.receipt }}">{{ p.year }} 사업보고서 · {{ p.get("기간","") }} · {{ p.receipt }} ↗</a></p><details><summary>원문 계정 확인</summary>{% for k,e in p.evidence.items() %}<p>{{ k }} · {{ e }}</p>{% endfor %}</details>{% else %}<p>{{ p.year }} · 같은 회계 범위의 연간 자료 누락</p>{% endif %}{% endfor %}</footer></div></main></html>
+{% if guide %}<p class="review"><b>업종별 추가 검토</b>　{{ guide[2] }}</p>{% endif %}
+</section>
+<section id="opinion">
+<h2>종합 의견</h2>
+<p class="opinion-judgment">{{ review.judgment|join(" ") }}</p>
+<h3>향후 모니터링</h3>
+<div class="table-scroll" tabindex="0" role="region" aria-label="향후 모니터링 표">
+<table class="monitoring-table"><thead><tr><th scope="col">확인 항목</th><th scope="col">확인 목적</th></tr></thead><tbody>
+{% for item, purpose in review.monitoring %}<tr><th scope="row">{{ item }}</th><td>{{ purpose }}</td></tr>{% endfor %}
+</tbody></table>
+</div>
+{% if review.limits %}<h3>분석의 한계</h3><ul class="analysis-limits">{% for limit in review.limits %}<li>{{ limit }}</li>{% endfor %}</ul>{% endif %}
+</section>
+<footer id="sources"><h2>자료 출처 및 분석 기준</h2><p>금융감독원 Open DART · 연간 사업보고서 · 원화 기준. 금액은 억 원으로 환산해 반올림했습니다. — 표시는 자료 누락 또는 산출 제한입니다.</p>{% for p in periods %}{% if p.receipt %}<p id="filing-{{ p.year }}"><a href="https://dart.fss.or.kr/dsaf001/main.do?rcpNo={{ p.receipt }}">{{ p.year }}년 사업보고서 ↗</a><span class="source-detail"> · {{ p.get("기간","") }} · {{ p.receipt }}</span></p><details class="print-evidence"><summary>원문 계정 확인</summary>{% for k,e in p.evidence.items() %}<p>{{ k }} · {{ e }}</p>{% endfor %}</details>{% else %}<p>{{ p.year }} · 같은 회계 범위의 연간 자료 누락</p>{% endif %}{% endfor %}</footer></div></div></main>
+<script>
+  const contents = document.querySelector(".contents-toggle");
+  const compact = matchMedia("(max-width: 930px)");
+  function updateContents() { contents.open = !compact.matches; }
+  updateContents();
+  compact.addEventListener("change", updateContents);
+  contents.querySelector("nav").addEventListener("click", event => {
+    if (compact.matches && event.target.closest("a")) contents.open = false;
+  });
+  let expandedForPrint = [];
+  window.addEventListener("beforeprint", () => {
+    expandedForPrint = [...document.querySelectorAll(".print-evidence:not([open])")];
+    expandedForPrint.forEach(item => { item.open = true; });
+  });
+  window.addEventListener("afterprint", () => {
+    expandedForPrint.forEach(item => { item.open = false; });
+    expandedForPrint = [];
+  });
+</script>
+</body></html>

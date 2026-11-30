@@ -48,7 +48,8 @@ def analyze_notes(evidence):
                 parts.append(f"{describe(negative)}에서는 {metric}이 감소했습니다.")
             if metric in ("순매출액", "수익(매출액)"):
                 parts.append("부문별 영업이익 기여도를 판단하려면 대응되는 부문 영업손익이 필요합니다.")
-            segment = dict(text=" ".join(parts), locations=locations(positive+negative))
+            segment = dict(text=" ".join(parts), locations=locations(positive+negative), metric=metric,
+                           leading_increase=positive[0][1] if positive else None)
             break
 
     cash = None
@@ -64,7 +65,8 @@ def analyze_notes(evidence):
             parts.append(f"{describe([negative])}은 반대 방향으로 작용했습니다." if positive
                          else f"{describe([negative])}의 전년 대비 차감 효과가 가장 컸습니다.")
         parts.append("이 금액은 주석상 조정액의 변동입니다. 영업활동현금흐름 전체의 변화를 설명할 때는 나머지 조정과 실제 이자·법인세 지급도 함께 봅니다.")
-        cash = dict(text=" ".join(parts), locations=locations(selected))
+        cash = dict(text=" ".join(parts), locations=locations(selected),
+                    adjustment_names=[row[1] for row in selected])
     return segment, cash
 
 
@@ -266,4 +268,5 @@ def commentary(periods, rules, financial_evidence=(), guide=None):
         notes[0]["question"] = guide[3]
     return dict(notes=notes,statements=statements,risk=risk,follow=follow,funding=funding,
                 priority=priority,summary=summary,triggered=triggered,cash_check=cash_check,
-                profit_analysis=profit_analysis,segment=segment,cash_explanation=cash_explanation)
+                profit_analysis=profit_analysis,segment=segment,cash_explanation=cash_explanation,
+                comparison=prior)

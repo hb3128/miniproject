@@ -1,0 +1,154 @@
+"""Turn the quantitative analysis and filing evidence into report-level findings."""
+from .analysis import CAPEX_ACCOUNTS, FCF
+
+
+def money(value):
+    return f"{value/100_000_000:,.1f}억 원"
+
+
+def report_summary(latest, analysis, guide):
+    current = latest["current"]
+    prior = analysis["comparison"]
+    profit = current.get("영업이익")
+    cash = current.get("영업활동현금흐름")
+    fcf = latest["ratios"].get(FCF, {}).get("값")
+    debt_ratio = latest["ratios"].get("부채비율", {}).get("값")
+    segment = analysis.get("segment")
+
+    def delta(key):
+        before, after = prior.get(key), current.get(key)
+        return after-before if None not in (before, after) else None
+
+    profit_change = delta("영업이익")
+    cash_change = delta("영업활동현금흐름")
+    debt_change, equity_change = delta("부채총계"), delta("자본총계")
+    strength, burden, relationships, limits = [], [], [], []
+    if profit is not None and profit > 0 and profit_change is not None and profit_change > 0:
+        strength.append(f"영업이익이 전기보다 {money(profit_change)} 늘었습니다.")
+    elif profit is not None and profit < 0:
+        burden.append(f"당기에 {money(-profit)}의 영업손실이 발생했습니다.")
+    elif profit_change is not None and profit_change < 0:
+        burden.append(f"전년보다 영업손익이 {money(-profit_change)} 감소했습니다.")
+
+    if None not in (profit_change, cash_change):
+        if profit_change > 0 > cash_change:
+            relationships.append(
+                f"영업이익은 {money(profit_change)} 늘었지만 영업현금은 {money(-cash_change)} 줄었습니다. "
+                "이익 개선과 현금 회수의 흐름이 엇갈려 운전자본 조정과 이자·법인세 지급을 함께 검토해야 합니다."
+            )
+        elif profit_change > 0 and 0 < cash_change < profit_change:
+            relationships.append(
+                f"영업이익이 {money(profit_change)} 늘어난 동안 영업현금 증가는 {money(cash_change)}에 그쳤습니다. "
+                "현금창출도 개선됐으나 이익 개선만큼 커지지는 않았으며, 차이를 설명하려면 비현금 손익과 수금·지급 시점을 대조해야 합니다."
+            )
+        elif profit_change < 0 < cash_change:
+            relationships.append(
+                f"영업손익은 {money(-profit_change)} 감소했고 영업현금은 {money(cash_change)} 증가했습니다. "
+                "현금 개선의 지속성은 비현금 조정과 영업 자산·부채 변동을 확인한 뒤 판단할 수 있습니다."
+            )
+        elif profit_change > 0 and cash_change >= profit_change:
+            relationships.append(
+                f"영업이익 증가분 {money(profit_change)}과 함께 영업현금도 {money(cash_change)} 늘었습니다. "
+                "당기 이익과 현금의 방향은 일치하며, 수금·지급 시점에 따른 영향은 현금흐름 조정 내역에서 확인합니다."
+            )
+
+    cash_judgment = "현금창출과 자산 취득 부담을 함께 평가할 자료가 부족합니다."
+    if fcf is not None and cash is not None and all(current.get(key) is not None for key in CAPEX_ACCOUNTS):
+        capex = sum(abs(current[key]) for key in CAPEX_ACCOUNTS)
+        if cash > 0 and fcf > 0:
+            strength.append(f"영업현금에서 유형·무형자산 취득 지출을 차감한 후에도 {money(fcf)}이 남았습니다.")
+            cash_judgment = "당기 영업현금은 자산 취득을 감당할 수준이었으며, 이 여력이 이어질지는 투자 집행과 다음 기간 영업현금에 달려 있습니다."
+            if cash_change is not None and profit_change is not None and 0 < cash_change < profit_change:
+                cash_judgment = "자산 취득 후에도 현금이 남았지만, 이익 개선에 비해 영업현금 증가폭이 작아 다음 기간 현금 회수 추세가 중요합니다."
+            elif cash_change is not None and cash_change > 0:
+                cash_judgment = "영업현금이 확대돼 당기 자산 취득 부담을 감당했습니다. 이 여력의 지속성은 영업 자산·부채 조정과 후속 수금에 달려 있습니다."
+        elif cash > 0 and fcf == 0:
+            cash_judgment = "당기 영업현금과 확인된 자산 취득 지출이 같아, 자산 취득 후 남는 영업 재원은 없었습니다."
+        elif fcf < 0:
+            burden.append(f"영업현금에서 자산 취득 지출을 차감한 잔액이 {money(fcf)}입니다.")
+            cash_judgment = "영업 및 자산 취득에서 발생한 현금 부족분을 어떤 자금으로 충당했는지 확인해야 투자 부담을 평가할 수 있습니다."
+        if all(prior.get(key) is not None for key in CAPEX_ACCOUNTS):
+            extra_capex = capex - sum(abs(prior[key]) for key in CAPEX_ACCOUNTS)
+            if extra_capex > 0:
+                burden.append(f"유형·무형자산 취득 현금지출이 전년보다 {money(extra_capex)} 늘었습니다.")
+                if cash_change is not None and cash_change > 0:
+                    effect = ("일부를 상쇄했습니다." if extra_capex < cash_change else
+                              "전부를 상쇄했습니다." if extra_capex == cash_change else "을 웃돌았습니다.")
+                    relationships.append(
+                        f"자산 취득 지출 증가분 {money(extra_capex)}은 영업현금 증가분 {money(cash_change)}"
+                        f"{'의 ' if extra_capex <= cash_change else ''}{effect} "
+                        "영업현금과 투자 후 남는 재원을 함께 봐야 하는 이유입니다."
+                    )
+    elif fcf is None:
+        reason = latest["ratios"].get(FCF, {}).get("사유") or "유형·무형자산 취득 지출 확인 필요"
+        limits.append(f"투자 후 잉여현금흐름을 산출할 수 없습니다. {reason}.")
+    if cash is not None and cash < 0:
+        burden.append(f"영업활동에서 {money(-cash)}이 순유출됐습니다.")
+    elif cash is not None and cash > 0 and fcf is None:
+        strength.append(f"당기 영업활동에서 {money(cash)}이 순유입됐습니다.")
+
+    stability = "공시된 부채와 자본의 규모를 바탕으로 재무구조를 검토할 수 있습니다."
+    if debt_ratio is None:
+        stability = "부채비율을 확인할 수 없어 자본 완충력을 판단하기 어렵습니다."
+    elif debt_change is not None and equity_change is not None:
+        old_debt, old_equity = prior["부채총계"], prior["자본총계"]
+        old_debt_ratio = old_debt/old_equity*100 if old_equity > 0 else None
+        if old_debt_ratio is not None and debt_change > 0 and equity_change > 0 and debt_ratio < old_debt_ratio:
+            relationships.append(
+                "부채와 자본이 함께 증가했지만 자본 증가율이 더 높아 부채비율이 낮아졌습니다. "
+                "장부상 자본 완충력이 확대된 효과와 부채 절대액 증가에 따른 지급 부담은 구분해 볼 필요가 있습니다."
+            )
+            stability = "자본 증가로 장부상 부채비율은 개선됐습니다. 차입 부담은 부채의 구성과 실제 만기별 지급액을 확인해야 판단할 수 있습니다."
+        elif debt_change > 0:
+            burden.append(f"부채총계가 전년보다 {money(debt_change)} 증가했습니다.")
+            if old_debt_ratio is not None and debt_ratio > old_debt_ratio:
+                relationships.append(
+                    f"부채총계는 전년보다 {money(debt_change)} 늘었고, 부채비율은 {old_debt_ratio:.1f}%에서 {debt_ratio:.1f}%로 높아졌습니다. "
+                    "장부상 부채 부담이 커진 만큼 영업현금 개선이 실제 상환 여력으로 이어지는지는 만기와 부채 구성을 대조해야 합니다."
+                )
+                stability = "자본 대비 부채 부담이 커졌습니다. 실제 상환 여력은 차입금과 영업성 부채를 구분해 평가해야 합니다."
+                if profit_change is not None and profit_change > 0:
+                    stability = "실적이 개선된 기간에도 " + stability
+
+    missing = [key for key in ("이자부차입금", "이자비용", "차입금 만기구조", "가용현금")
+               if current.get(key) is None]
+    if missing:
+        limits.append(f"{', '.join(missing)} 자료가 부족해 실제 원리금 상환 여력 판단에 한계가 있습니다.")
+    if segment and segment.get("metric") in ("순매출액", "수익(매출액)"):
+        limits.append("부문별 순매출 변동은 확인했으며, 부문별 영업이익 기여도는 추가 자료가 필요합니다.")
+    if not prior:
+        limits.append("비교 가능한 전기 수치가 부족해 실적과 재무구조의 변화 방향을 확인하기 어렵습니다.")
+
+    if profit_change is None:
+        performance = "비교 가능한 실적이 부족하므로 수익성 추세를 판단하기 어렵습니다."
+    elif profit_change > 0:
+        performance = "당기 본업 실적은 전기보다 개선됐습니다. 사업별 손익과 비용 변화를 확인해야 개선세의 지속성을 판단할 수 있습니다."
+        if segment and segment.get("leading_increase") and segment["metric"] in ("영업이익(손실)", "영업손익"):
+            performance = f"본업 실적이 개선된 가운데 공시상 {segment['leading_increase']}의 영업손익 증가가 두드러졌습니다. "
+            if guide and guide[0] == "방산·철도 등 수주산업":
+                performance += "이 개선세가 이어질지는 후속 수주와 납품 실적을 확인해야 판단할 수 있습니다."
+            else:
+                performance += "이 부문의 매출과 이익률이 유지되는지가 개선세의 지속성을 판단하는 근거입니다."
+        elif analysis["profit_analysis"]:
+            performance = "이익 개선이 지속될지는 매출 외형과 함께 마진을 뒷받침한 비용 구조가 유지되는지에 달려 있습니다."
+    elif profit_change < 0:
+        performance = "당기 영업손익이 약화됐으며, 매출 구성과 비용 부담이 다음 기간에도 이어지는지 살펴볼 필요가 있습니다."
+    else:
+        performance = "당기 영업손익의 전년 대비 변화가 제한적이며, 수익성 유지 여부는 사업별 매출과 비용 추세에 달려 있습니다."
+
+    industry_check = guide[3] if guide else "사업부문별 매출·영업손익과 주요 비용"
+    cash_notes = analysis.get("cash_explanation") or {}
+    cash_items = cash_notes.get("adjustment_names") or ["운전자본 조정"]
+    monitoring = [
+        (industry_check, "본업 실적 개선 또는 약화가 지속되는지 확인합니다."),
+        (", ".join([*cash_items, "유형·무형자산 취득 지출"]), "영업현금 조정이 반복되는지와 투자 후 남는 재원을 대조합니다."),
+        ("만기별 상환 원금·이자, 사용 제한을 반영한 가용현금", "예상 단기 지급액과 실제 동원 가능한 자금을 비교합니다."),
+    ]
+    summary = (
+        ("핵심 분석 의견", [analysis["summary"]], ""),
+        ("재무적 강점", strength[:2] or ["확보한 수치에서 뚜렷한 개선 요인을 확인하기 어렵습니다."], "strength"),
+        ("재무적 부담 요인", burden[:2] or limits[:1] or ["부채의 구성과 만기별 지급 일정을 추가 확인합니다."], "burden"),
+        ("주요 모니터링 사항", [row[0] for row in monitoring[:2]], ""),
+    )
+    return dict(overview=summary, relationships=relationships, judgment=[performance,cash_judgment,stability],
+                monitoring=monitoring, limits=limits)

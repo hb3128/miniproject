@@ -1,14 +1,25 @@
 <!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>기업 검색</title><style>{{ css|safe }}</style>
 <body class="search-screen">
+<header class="site-header">
+  <a class="brand" href="/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19h16M7 15v-4m5 4V6m5 9V9"/></svg>공시분석실</a>
+  {% if not is_home %}<a class="header-link" href="/">검색 홈</a>{% endif %}
+</header>
 <main class="lookup">
   <div class="lookup-heading">
     <h1>기업 재무분석</h1>
-    <p class="lookup-intro">DART 공시를 바탕으로 최근 3개년 실적과 재무 흐름을 살펴보세요.</p>
+    <p class="lookup-intro">DART 공시로 최근 3개년 실적과 현금흐름을 비교하고, 주요 변동의 원문 근거를 확인하세요.</p>
   </div>
   <div class="lookup-panel">
     <label for="company-query">기업명 또는 종목코드</label>
     {% include 'company_search.html' %}
-    <div class="lookup-results">{{ body|safe }}</div>
+    <div class="lookup-results{% if has_error %} lookup-error{% endif %}"{% if has_error %} role="alert"{% endif %}>{{ body|safe }}</div>
   </div>
+  {% if is_home %}
+  <ul class="service-features" aria-label="주요 기능">
+    <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h6"/></svg><div><strong>DART 공시 분석</strong><p>연도별 재무제표와 주석의 원문 근거를 확인합니다.</p></div></li>
+    <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19V5m0 14h16M7 15l4-5 4 3 5-7"/></svg><div><strong>AI 재무분석</strong><p>성장성·수익성·안정성·유동성·활동성을 함께 살펴봅니다.</p></div></li>
+    <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m-4-4 4 4 4-4M5 16v4h14v-4"/></svg><div><strong>보고서 다운로드</strong><p>분석과 공시 근거가 담긴 A4 PDF를 저장합니다.</p></div></li>
+  </ul>
+  {% endif %}
 </main>
 </body></html>

@@ -78,7 +78,7 @@ class FinancialReviewTests(unittest.TestCase):
         sample.cache_clear()
         try:
             html = sample()
-            self.assertIn("Python 규칙 기반 분석",html)
+            self.assertIn("공시 수치 기반 분석",html)
             self.assertIs(html,sample())
             client.assert_called_once()
         finally:

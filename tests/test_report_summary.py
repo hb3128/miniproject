@@ -1,0 +1,64 @@
+import json
+import unittest
+from unittest.mock import patch
+
+from bs4 import BeautifulSoup
+
+from src.report import ROOT, chart, render, report_text
+from src.report_summary import report_summary
+
+
+class ReportSummaryTests(unittest.TestCase):
+    @patch("src.report.financial_review", return_value=(None, "테스트"))
+    def test_kakao_sections_keep_separate_roles_and_evidence(self, _):
+        data = json.loads((ROOT / "data/kakao.json").read_text(encoding="utf8"))
+        page = BeautifulSoup(render(data), "html.parser")
+        overview = page.select_one("#overview")
+        synthesis = page.select_one("#risk")
+        opinion = page.select_one("#opinion")
+        self.assertEqual(len(overview.select(".kpi")), 4)
+        self.assertEqual(len(overview.select("figure")), 2)
+        self.assertEqual(len(overview.select(".overview-point")), 4)
+        self.assertTrue(all(1 <= len(group.select("li")) <= 3 for group in overview.select(".overview-point")))
+        self.assertIn("이익 개선만큼", synthesis.get_text())
+        self.assertIn("카카오게임즈", synthesis.get_text())
+        self.assertTrue(synthesis.select('a[href="#filing-2025"]'))
+        self.assertIn("가용현금", opinion.select_one(".analysis-limits").get_text())
+        self.assertEqual(len(opinion.select(".monitoring-table tbody tr")), 3)
+        self.assertNotIn(opinion.select_one(".opinion-judgment").get_text(), overview.get_text())
+
+    def test_missing_data_is_reported_without_zero_assumptions(self):
+        review = report_summary({"current": {}, "ratios": {}}, {"comparison": {}, "summary": "실적 확인 필요"}, None)
+        self.assertEqual(review["relationships"], [])
+        self.assertIn("투자 후 잉여현금흐름을 산출할 수 없습니다.", review["limits"][0])
+        self.assertIn("비교 가능한 전기 수치가 부족", review["limits"][-1])
+        self.assertIn("부채비율을 확인할 수 없어", review["judgment"][-1])
+
+    @patch("src.report.financial_review", return_value=(None, "테스트"))
+    def test_all_ratio_areas_have_charts_or_explicit_limits(self, _):
+        data = json.loads((ROOT / "data/kakao.json").read_text(encoding="utf8"))
+        page = BeautifulSoup(render(data), "html.parser")
+        for area in page.select(".ratio-readings .reading"):
+            self.assertTrue(area.select(".compact-chart"))
+            self.assertLessEqual(len(area.select(".compact-chart")), 2)
+        expected = {key for period in data["periods"] for key in period["ratios"]}
+        displayed = {row.th.get_text(strip=True).split(" (")[0]
+                     for row in page.select(".ratio-table tbody tr:not(.ratio-group)")}
+        self.assertLessEqual(expected, displayed)
+        self.assertIn("1995.02.16", page.select_one("#company-overview").get_text())
+
+    def test_ratio_chart_keeps_a_gap_and_distinguishes_zero(self):
+        periods = [dict(year=year, current={}, ratios={"매출액증가율": {"값": amount}})
+                   for year, amount in [(2023,-6),(2024,None),(2025,0)]]
+        result = chart(periods, ["매출액증가율"], "%", line=True, compact=True)
+        self.assertEqual(result["segments"], [])
+        self.assertEqual([point["present"] for point in result["bars"]], [True,False,True])
+        self.assertGreater(result["bars"][0]["y"], result["zero"])
+        self.assertEqual(result["bars"][-1]["y"], result["zero"])
+        self.assertEqual(result["bars"][1]["label"], "—")
+
+    def test_public_narrative_omits_internal_terms_and_ids(self):
+        periods = [{"year":2024,"기간":"2024-01-01 ~ 2024-12-31"},
+                   {"year":2025,"기간":"2025-01-01 ~ 2025-12-31"}]
+        text = report_text("Python의 영업손익 분해에서 당기에는 이익이 늘었습니다(〔E244〕). 전기 대비 개선입니다.", periods)
+        self.assertEqual(text,"영업손익 변동요인 분석에서 2025년에는 이익이 늘었습니다. 2024년 대비 개선입니다.")

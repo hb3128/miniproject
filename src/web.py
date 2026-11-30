@@ -46,9 +46,9 @@ def sample():
     return render(json.loads((ROOT/"data/kakao.json").read_text(encoding="utf8")))
 
 
-def search_page(body):
+def search_page(body, *, is_home=False, has_error=False):
     css = (ROOT/"static/report.css").read_text(encoding="utf8")
-    return env.get_template("search.html").render(css=css, body=body)
+    return env.get_template("search.html").render(css=css, body=body, is_home=is_home, has_error=has_error)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -104,7 +104,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.write(pdf)
                 return
             if url.path == "/":
-                page = search_page('<a class="sample-link" href="/sample">카카오 예시 보고서 보기 ↗</a>')
+                page = search_page('<a class="sample-link" href="/sample">카카오 예시 보고서 보기 ↗</a>', is_home=True)
             elif url.path == "/sample":
                 page = sample()
             elif url.path == "/search":
@@ -121,18 +121,18 @@ class Handler(BaseHTTPRequestHandler):
                     self.end_headers()
                     return
                 links = "".join(f'<a class="candidate" href="/report?code={code}">{escape(name)}　{escape(stock) or "비상장"} · {code}</a>' for name,code,stock,_,_ in hits[:50])
-                page = search_page(f'<h2>{escape(query)} · 검색 결과 {len(hits)}건</h2>'+ (links or "일치하는 기업이 없습니다.") + ("<p>상위 50건입니다. 기업명을 더 입력해 주세요.</p>" if len(hits)>50 else ""))
+                page = search_page(f'<h2>{escape(query)} · 검색 결과 {len(hits)}건</h2>'+ (links or "일치하는 기업이 없습니다. 기업명이나 종목코드를 확인해 다시 검색하세요.") + ("<p>상위 50건입니다. 기업명을 더 입력해 주세요.</p>" if len(hits)>50 else ""))
             elif url.path == "/report":
                 code = args.get("code",[""])[0]
                 if not re.fullmatch(r"\d{8}",code):
                     raise ValueError("기업 검색 결과에서 기업을 선택해 주세요.")
                 page = live(code,date.today())
             else:
-                status,page = 404,search_page("페이지를 찾을 수 없습니다.")
+                status,page = 404,search_page("페이지를 찾을 수 없습니다.", has_error=True)
         except ValueError as exc:
-            status,page = 400,search_page(escape(str(exc)))
+            status,page = 400,search_page(escape(str(exc)), has_error=True)
         except Exception:
-            status,page = 502,search_page("공시 자료를 처리할 수 없습니다. 잠시 후 다시 조회해 주세요.")
+            status,page = 502,search_page("공시 자료를 처리할 수 없습니다. 잠시 후 다시 조회해 주세요.", has_error=True)
         self.send_content(status, "text/html; charset=utf-8", page.encode("utf8"))
 
 

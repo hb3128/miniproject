@@ -1,43 +1,176 @@
 from pathlib import Path
+from datetime import datetime
+import re
 from .analysis import FCF, FCF_MARGIN, calculate
-from .commentary import commentary
+from .commentary import annual_pair, commentary
 from .ai_analysis import financial_review
 from .guidelines import industry_group, report_guidance
+from .report_summary import report_summary
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 ROOT = Path(__file__).resolve().parents[1]
 env = Environment(loader=FileSystemLoader(ROOT / "templates"), autoescape=select_autoescape())
 MAIN = ["매출액","영업이익","당기순이익","영업활동현금흐름","자산총계","부채총계","자본총계","현금및현금성자산","투자활동현금흐름","재무활동현금흐름"]
+AREA_METRICS = {
+    "성장성": ("매출액증가율", "영업이익증가율"),
+    "수익성": ("매출액영업이익률", "자기자본순이익률"),
+    "안정성": ("부채비율", "차입금의존도"),
+    "유동성": ("유동비율", "당좌비율"),
+    "활동성": ("총자산회전율", "매출채권회전율"),
+}
+RATIO_GROUPS = {
+    "성장성": (*AREA_METRICS["성장성"], "당기순이익증가율", "총자산증가율", "자기자본증가율"),
+    "수익성": (*AREA_METRICS["수익성"], "매출액총이익률", "매출액순이익률", "총자산순이익률", "듀퐁 ROE 분해"),
+    "안정성": (*AREA_METRICS["안정성"], "이자보상배율", "비유동장기적합률", "차입금평균이자율"),
+    "유동성": (*AREA_METRICS["유동성"], "현금비율"),
+    "활동성": (*AREA_METRICS["활동성"], "재고자산회전율", "매입채무회전율", "매출채권회수일수",
+            "재고보유일수", "매입채무지급일수", "영업순환주기", "현금전환주기",
+            "재고자산회전율(한국은행식)", "매입채무회전율(한국은행식)"),
+    "현금흐름 관련 지표": ("영업현금흐름/매출액", "영업현금흐름/당기순이익", FCF, FCF_MARGIN,
+                     "현금흐름이자보상배율", "유형자산 취득지출 보상비율", "영업현금흐름/평균차입금"),
+}
 
 
 def fmt(value, unit="억원"):
     if value is None:
         return "—"
     if unit == "억원":
+        if 0 < abs(value) < 50_000_000:
+            return ("−" if value < 0 else "") + "<1"
         return f"{value / 100_000_000:,.0f}"
-    return f"{value:,.1f}"
+    precision = 2 if unit == "회" else 1
+    if 0 < abs(value) < .5 * 10**-precision:
+        return ("−" if value < 0 else "") + ("<0.01" if precision == 2 else "<0.1")
+    return f"{value:,.{precision}f}"
 
 
-def chart(periods, keys, unit):
+def chart(periods, keys, unit, *, line=False, compact=False):
     series = [[value(p,k) for k in keys] for p in periods]
     numbers = [v for group in series for v in group if v is not None]
     low, high = min([0]+numbers), max([0]+numbers)
-    scale = 87 / (high-low or 1)
-    zero = 110 + low*scale
-    bars = []
+    if compact:
+        high = max(high, low + {"%":10,"회":1,"배":1,"일":10}.get(unit,1))
+    scale = (58 if compact else 88) / (high-low or 1)
+    zero = (83 if compact else 110) + low*scale
+    bars, segments = [], []
+    points = [40 + (i+.5)*300/len(periods) for i in range(len(periods))]
     for i, group in enumerate(series):
         for j, v in enumerate(group):
-            x = 50 + i*110 + (j-(len(keys)-1)/2)*38
-            bars.append(dict(x=x,y=zero-(max(0,v or 0))*scale,h=abs(v or 0)*scale,
-                             label=fmt(v,unit),label_y=zero-v*scale+(-5 if v>=0 else 12) if v is not None else zero-5,
-                             series=j))
-    return dict(bars=bars,zero=zero,keys=keys,unit=unit)
+            x = points[i] + (j-(len(keys)-1)/2)*38
+            y = zero-v*scale if v is not None else zero
+            bars.append(dict(x=x, y=y, rect_y=min(y,zero), h=abs(y-zero),
+                             label=fmt(v,unit), label_y=y+(-6 if v is None or v>=0 else 12),
+                             series=j, present=v is not None, latest=i==len(periods)-1))
+            if line and i and v is not None and series[i-1][j] is not None and periods[i]["year"]==periods[i-1]["year"]+1:
+                segments.append((points[i-1],zero-series[i-1][j]*scale,x,y))
+    return dict(bars=bars,zero=zero,keys=keys,unit=unit,line=line,segments=segments,compact=compact,
+                years=list(zip(points,[p["year"] for p in periods])))
 
 
 def value(period, key):
     if key in period["current"]:
         return period["current"][key]
     return period["ratios"].get(key,{}).get("값")
+
+
+def ratio_display(periods):
+    definitions = {key: row for period in periods for key, row in period["ratios"].items()}
+    groups = {title:[key for key in keys if key in definitions] for title,keys in RATIO_GROUPS.items()}
+    remaining = definitions.keys() - {key for keys in groups.values() for key in keys}
+    if remaining:
+        groups["기타 지표"] = [key for key in definitions if key in remaining]
+    areas = {}
+    for area, preferred in AREA_METRICS.items():
+        counts = {key:sum(value(p,key) is not None for p in periods) for key in groups[area]}
+        # Use comparable series first, preserving preferred order within each group.
+        available = [key for key in counts if counts[key]]
+        available.sort(key=lambda key: counts[key]<2)
+        selected = available[:2]
+        excluded = [key for key in preferred if key not in selected]
+        reasons = []
+        for key in excluded:
+            reason = periods[-1]["ratios"].get(key,{}).get("사유") or "비교 가능한 연도 자료 부족"
+            reasons.append(f"{key} · {reason}")
+        areas[area] = dict(charts=[chart(periods,[key],definitions[key]["단위"],line=True,compact=True)
+                                   for key in selected], reasons=reasons)
+    return definitions,groups,areas
+
+
+def report_text(text, periods):
+    """Keep technical terms and evidence identifiers out of narrative display."""
+    text = re.sub(r"Python(?:의)?\s*(?:영업손익\s*분해|손익\s*분해)", "영업손익 변동요인 분석", text, flags=re.I)
+    text = re.sub(r"Python\s*분석상", "재무데이터 분석 결과", text, flags=re.I)
+    text = re.sub(r"\bPython\b", "재무데이터", text, flags=re.I)
+    text = re.sub(r"\bLLM\b|프롬프트", "분석 기준", text, flags=re.I)
+    text = re.sub(r"\s*\([\s,;/〔〕\[\]{}]*E\d+(?:[\s,;/〔〕\[\]{}]+E\d+)*[\s,;/〔〕\[\]{}]*\)", "", text)
+    text = re.sub(r"\s*〔E\d+〕|\s*\[E\d+\]|\s*\{E\d+\}", "", text)
+    text = re.sub(r"\bE\d+\b", "", text)
+    text = re.sub(r"[,;]\s*(?=\))", "", text)
+    if periods[-1].get("기간") and periods[-1]["기간"] != "기간 확인 필요":
+        text = re.sub(r"\b당기(?=\s|[은는이가에의보다])", f"{periods[-1]['year']}년", text)
+    if annual_pair(periods):
+        text = re.sub(r"(?<!전)\b전기(?=\s+(?!비교열)|[은는이가에의보다])", f"{periods[-2]['year']}년", text)
+    return text
+
+
+def company_dates(company):
+    established = str(company.get("est_dt") or "")
+    try:
+        established = datetime.strptime(established,"%Y%m%d").strftime("%Y.%m.%d") if re.fullmatch(r"\d{8}",established) else established
+    except ValueError:
+        established = ""
+    month = str(company.get("acc_mt") or "")
+    return established or "—", f"{int(month)}월" if month.isdecimal() and 1<=int(month)<=12 else "—"
+
+
+def source_label(source):
+    text = source["text"]
+    parts = text.split(" · ",2)
+    return parts[1] if len(parts)>1 else text
+
+
+def headline_metrics(periods):
+    latest = periods[-1]
+    previous = periods[-2] if annual_pair(periods) else None
+    comparisons = {}
+    if previous:
+        for key in ("매출액", "영업이익"):
+            growth = latest["ratios"].get(key+"증가율", {})
+            before = growth.get("입력", {}).get("전기 "+key)
+            if before is not None and growth.get("사유") != "비교 기간 불일치":
+                comparisons[key] = int(before)
+    baseline = None
+    if len(comparisons) == 2:
+        baseline = comparisons.copy()
+        if baseline["매출액"] > 0:
+            baseline["매출액영업이익률"] = baseline["영업이익"]/baseline["매출액"]*100
+    metrics = []
+    for name, key, unit in (("매출액","매출액","억원"),("영업이익","영업이익","억원"),
+                            ("영업이익률","매출액영업이익률","%"),("부채비율","부채비율","%")):
+        current = value(latest,key)
+        prior = value(previous,key) if previous else None
+        basis = "전년 대비"
+        if baseline and key in baseline:
+            prior = baseline[key]
+            basis = "전기 비교열 대비"
+        delta = None
+        if current is not None and prior is not None:
+            if unit == "%":
+                delta = f"{current-prior:+.1f}%p"
+            elif prior > 0 and current >= 0:
+                delta = f"{(current-prior)/prior:+.1%}"
+            elif key == "영업이익" and current*prior < 0:
+                delta = "흑자전환" if current>0 else "적자전환"
+            else:
+                delta = f"{(current-prior)/1e8:+,.0f}억원"
+        metrics.append(dict(name=name,value=fmt(current,unit),unit=unit,delta=delta,basis=basis))
+    return metrics
+
+
+def analysis_lead(text):
+    """Use the existing opening sentence as a visual lead."""
+    parts = re.split(r"(?<=[.!?])(?=\s)", text, maxsplit=1)
+    return parts[0], parts[1] if len(parts) == 2 else ""
 
 
 def render(data, live_report=False, *, embedded=False):
@@ -50,7 +183,7 @@ def render(data, live_report=False, *, embedded=False):
         periods.append({**period, "ratios": ratios})
     data = {**data, "periods": periods}
     latest = periods[-1]
-    charts = [chart(periods,["매출액"],"억원"),chart(periods,["매출액영업이익률"],"%"),
+    charts = [chart(periods,["매출액"],"억원"),chart(periods,["매출액영업이익률"],"%",line=True),
               chart(periods,["당기순이익","영업활동현금흐름"],"억원")]
     company = data["company"]
     industry = {"63120":"포털 및 기타 인터넷 정보 매개 서비스업","264":"통신 및 방송 장비 제조업",
@@ -61,15 +194,21 @@ def render(data, live_report=False, *, embedded=False):
     analysis = commentary(periods, rules, data.get("financial_evidence", ()), guide)
     ai_notes, reason = financial_review(data, analysis, guide)
     errors = reason if isinstance(reason, dict) else {}
-    analysis["mode"] = "AI 분석" if ai_notes else f"Python 규칙 기반 분석 · {reason if isinstance(reason, str) else 'AI 응답 검증 실패'}"
+    analysis["mode"] = "AI 분석" if ai_notes else "공시 수치 기반 분석"
     if ai_notes or errors:
         by_title = {note["title"]: note for note in (ai_notes or [])}
         if by_title and len(by_title) < len(analysis["notes"]):
-            analysis["mode"] = f"AI 분석 {len(by_title)}개 영역 · 나머지는 Python 규칙 기반 분석"
+            analysis["mode"] = f"AI 분석 {len(by_title)}개 영역 · 공시 수치 기반 분석 {len(analysis['notes'])-len(by_title)}개 영역"
         analysis["notes"] = [
             by_title.get(note["title"], {**note, "fallback": errors.get(note["title"], "AI 응답 검증 실패")})
             for note in analysis["notes"]
         ]
+    review = report_summary(latest, analysis, guide)
+    definitions, ratio_groups, area_charts = ratio_display(periods)
+    established, closing_month = company_dates(company)
     return env.get_template("report.html").render(**data,live_report=live_report,embedded=embedded,latest=latest,charts=charts,fmt=fmt,
-              analysis=analysis,guide=guide,fcf_keys=[FCF, FCF_MARGIN],
-              value=value,main=MAIN,sector=sector,css=(ROOT/"static/report.css").read_text(encoding="utf8"))
+              analysis=analysis,review=review,guide=guide,fcf_keys=[FCF, FCF_MARGIN],
+              value=value,main=MAIN,sector=sector,kpis=headline_metrics(periods),area_charts=area_charts,
+              ratio_definitions=definitions,ratio_groups=ratio_groups,established=established,closing_month=closing_month,
+              analysis_lead=analysis_lead,narrative=lambda text:report_text(text,periods),source_label=source_label,
+              css=(ROOT/"static/report.css").read_text(encoding="utf8"))
