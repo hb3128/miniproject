@@ -14,7 +14,7 @@ from dotenv import load_dotenv
 from .analysis import CAPEX_ACCOUNTS, calculate
 from .financial_notes import financial_notes
 from .guidelines import industry_group
-from .source_accounts import BALANCES, INPUTS, normalize_ratio_accounts
+from .ratio_sources import SOURCE_KEYS, note_sources, ratio_sources
 
 
 def fetch(endpoint, **params):
@@ -51,6 +51,7 @@ def companies(today):
 # Only consolidated totals. Avoid attributing parent-only income or segment rows to the group.
 ACCOUNTS = {
     "BS": {"자산총계":"ifrs-full_Assets", "부채총계":"ifrs-full_Liabilities",
+           "매출채권":"ifrs-full_TradeReceivables","매입채무":"ifrs-full_TradePayables",
            "자본총계":"ifrs-full_Equity", "유동자산":"ifrs-full_CurrentAssets",
            "유동부채":"ifrs-full_CurrentLiabilities","재고자산":"ifrs-full_Inventories",
            "현금및현금성자산":"ifrs-full_CashAndCashEquivalents",
@@ -58,7 +59,7 @@ ACCOUNTS = {
     "IS": {"매출액":"ifrs-full_Revenue","영업이익":"dart_OperatingIncomeLoss",
            "당기순이익":"ifrs-full_ProfitLoss","매출총이익":"ifrs-full_GrossProfit",
            "판매비와관리비":"dart_TotalSellingGeneralAdministrativeExpenses",
-           "매출원가":"ifrs-full_CostOfSales"},
+           "이자비용":"ifrs-full_InterestExpense","매출원가":"ifrs-full_CostOfSales"},
     "CF": {"투자활동현금흐름":"ifrs-full_CashFlowsFromUsedInInvestingActivities",
            "재무활동현금흐름":"ifrs-full_CashFlowsFromUsedInFinancingActivities",
            "영업활동현금흐름":"ifrs-full_CashFlowsFromUsedInOperatingActivities",
@@ -75,8 +76,13 @@ def accounts(rows):
     for sheet, fields in ACCOUNTS.items():
         for name, identifier in fields.items():
             for division in ([sheet, "CIS"] if sheet == "IS" else [sheet]):
-                hits = [r for r in rows if r["sj_div"] == division and r["account_id"] == identifier
+                identifiers = (identifier, "ifrs-full_SellingGeneralAndAdministrativeExpense") if name == "판매비와관리비" else (identifier,)
+                hits = [r for r in rows if r["sj_div"] == division and r["account_id"] in identifiers
                         and r.get("currency") == "KRW" and r.get("account_detail", "-") in ("-", "", None)]
+                if not hits and name == "판매비와관리비":
+                    hits = [r for r in rows if r["sj_div"] == division and r.get("currency") == "KRW"
+                            and r.get("account_detail") in ("-", "", None)
+                            and "".join(r["account_nm"].split()) in ("판매비와관리비", "판매비및관리비")]
                 if not hits and name in CAPEX_ACCOUNTS:
                     label = name[:4] + "의취득"
                     hits = [r for r in rows if r["sj_div"] == "CF" and r.get("currency") == "KRW"
@@ -113,45 +119,55 @@ def filing(receipt):
             start, end = (date.fromisoformat(tag["aunitvalue"]) for tag in dates)
         overview = ""
         evidence = []
+        pf_evidence = None
         for title in doc.find_all("title"):
             heading = title.get_text(" ",strip=True)
             compact = "".join(heading.split())
+            if "최대주주" in compact or "주주에관한사항" in compact:
+                continue
             overview_section = "사업의개요" in compact
-            if not overview_section and not any(term in compact for term in ("주요제품","매출및수주","시장위험","산업의특성","영업실적","영업의개황","손익구조","주주에관한사항")):
+            pf_section = any(term in compact for term in ("우발부채", "우발채무", "약정사항", "채무보증"))
+            if not (overview_section or pf_section) and not any(term in compact for term in ("주요제품","매출및수주","수주상황","시장위험","산업의특성","영업실적","영업의개황","손익구조")):
                 continue
             candidates = []
             for para in title.parent.find_all("p"):
                 if para.find_parent("table"):
                     continue
                 sentence = " ".join(para.stripped_strings)
+                if pf_section and not pf_evidence and re.search(r"\bPF\b|프로젝트\s*파이낸싱", sentence, re.I):
+                    pf_evidence = dict(title=heading, text=sentence[:300] + ("…" if len(sentence) > 300 else ""))
                 if len(sentence) < 50 or re.match(r"^(?:참고|주석|주\s*\d|※|\(주\d)", sentence):
                     continue
                 keywords = ("매출", "사업", "가격", "경쟁", "수요", "고객", "최대주주")
                 score = sum(word in sentence for word in keywords)
                 candidates.append((score,sentence))
-            if candidates:
+            if candidates and not pf_section:
                 sentence = candidates[0][1] if overview_section else max(candidates,key=lambda x:x[0])[1]
                 excerpt = sentence[:300] + ("…" if len(sentence)>300 else "")
                 if overview_section and not overview:
                     overview = excerpt
                 elif not overview_section and len(evidence)<8:
                     evidence.append(dict(title=heading,text=excerpt))
-        return start, end, overview, evidence, financial_notes(doc)
+        if pf_evidence:
+            evidence.append(pf_evidence)
+        return start, end, overview, evidence, financial_notes(doc), note_sources(doc)
     except (ValueError, KeyError, zipfile.BadZipFile):
         pass
-    return start, end, "", [], {}
+    return start, end, "", [], {}, None
 
 
 def report(code, cutoff):
     company = fetch("company.json", corp_code=code)
     if not company:
         raise ValueError("기업 정보를 찾을 수 없습니다.")
-    periods = []
-    construction = (company.get("induty_code") or "").startswith(("41", "42"))
+    industry = industry_group(company.get("induty_code") or "")
+    periods, scope = [], None
     for year in range(cutoff.year, cutoff.year - 7, -1):
-        rows = fetch("fnlttSinglAcntAll.json", corp_code=code, bsns_year=year,
-                     reprt_code="11011", fs_div="CFS").get("list", [])
-        rows = [row for row in rows if row.get("fs_div", "CFS") == "CFS"]
+        for candidate in ([scope] if scope else ["CFS","OFS"]):
+            rows = fetch("fnlttSinglAcntAll.json", corp_code=code, bsns_year=year,
+                         reprt_code="11011", fs_div=candidate).get("list", [])
+            if rows:
+                break
         if not rows:
             if periods:
                 periods.append(dict(year=year, current={}, ratios={}, evidence={}, receipt=""))
@@ -159,35 +175,32 @@ def report(code, cutoff):
             receipt = rows[0]["rcept_no"]
             if not re.fullmatch(r"\d{14}",receipt) or receipt[:8] > cutoff.strftime("%Y%m%d"):
                 continue
-            rows = [row for row in rows if row["rcept_no"] == receipt]
+            scope = candidate
             current, previous, evidence = accounts(rows)
-            start, end, _, _, note_scopes = filing(receipt)
-            notes = note_scopes.get("연결", [])
-            current_inputs, current_sources, limits = normalize_ratio_accounts(
-                rows, notes, "thstrm_amount", "당기", notes_failed=not note_scopes, construction=construction)
-            previous_inputs, previous_sources, opening_limits = normalize_ratio_accounts(
-                rows, notes, "frmtrm_amount", "전기", notes_failed=not note_scopes, construction=construction)
-            current.update(current_inputs)
-            previous.update(previous_inputs)
-            evidence.update(current_sources)
+            start, end, _, _, _, notes_data = filing(receipt)
+            source_issues, opening_issues = {}, {}
+            if scope == "CFS":
+                for key in SOURCE_KEYS:
+                    current.pop(key, None)
+                    previous.pop(key, None)
+                    evidence.pop(key, None)
+                if any(row.get("rcept_no") != receipt or str(row.get("bsns_year")) != str(year) for row in rows):
+                    raise ValueError("연결 재무제표의 사업연도 또는 공시 접수번호가 일치하지 않습니다.")
+                sources = ratio_sources(rows, notes_data, construction=industry == "건설")
+                closing, locations, source_issues = sources["당기"]
+                opening, opening_locations, opening_issues = sources["전기"]
+                current.update(closing)
+                previous.update(opening)
+                evidence.update(locations)
+                evidence.update({f"기초 {key}": f"전기 비교열 · {location}"
+                                 for key, location in opening_locations.items() if key in SOURCE_KEYS})
             periods.append(dict(year=year,current=current,previous=previous, start=start,end=end,
-                                ratios={},evidence=evidence,receipt=receipt, comparative_sources=previous_sources,
-                                source_limits=limits, opening_limits=opening_limits))
+                                ratios={},evidence=evidence,receipt=receipt,
+                                source_issues=source_issues,opening_issues=opening_issues))
         if len(periods) == 4:
             break
     if not periods:
         raise ValueError("해당 기준일까지 조회 가능한 원화 연간 재무제표가 없습니다.")
-    for newer, older in zip(periods, periods[1:]):
-        if not annual_contiguous(newer, older):
-            continue
-        for key in INPUTS:
-            anchor = "영업이익" if key == "이자비용" else "자산총계" if key in BALANCES else "영업활동현금흐름"
-            if (key not in older["current"] and key in newer["comparative_sources"]
-                    and older["current"].get(anchor) is not None
-                    and older["current"][anchor] == newer["previous"].get(anchor)):
-                older["current"][key] = newer["previous"][key]
-                older["evidence"][key] = newer["comparative_sources"][key]
-                older.setdefault("account_receipts", {})[key] = newer["receipt"]
     for i,p in enumerate(periods[:3]):
         if not p["receipt"]:
             continue
@@ -199,39 +212,21 @@ def report(code, cutoff):
         comparable = bool(contiguous and prior.get("start") and
                           abs(days-((prior["end"]-prior["start"]).days+1))<=1)
         p["comparative"] = previous if comparable else {}
-        opening = previous.copy() if contiguous else {}
-        opening_sources = {}
-        for key in BALANCES:
-            if key in opening and key in p["comparative_sources"]:
-                opening_sources[key] = {"receipt": p["receipt"], "location": p["comparative_sources"][key]}
-            elif (contiguous and comparable and key in prior.get("current", {})
-                    and previous.get("자산총계") is not None
-                    and previous["자산총계"] == prior["current"].get("자산총계")):
-                opening[key] = prior["current"][key]
-                opening_sources[key] = {"receipt": prior.get("account_receipts", {}).get(key, prior["receipt"]),
-                                        "location": prior["evidence"][key]}
-        p["opening_sources"] = opening_sources
-        p["source_limits"] = {key: reason for key, reason in p["source_limits"].items() if key not in p["current"]}
-        opening_limits = p.pop("opening_limits")
-        if not contiguous:
-            opening_limits = dict.fromkeys(BALANCES, "공시자료 부족 · 기초 기준일 대조 불가")
-        p["ratios"] = calculate(p["current"],opening,previous,
+        opening_issues = p.pop("opening_issues")
+        if scope == "CFS" and not contiguous:
+            opening_issues = dict.fromkeys(SOURCE_KEYS, "산식 적용 제한 · 기초 기준일 확인 불가")
+        p["ratios"] = calculate(p["current"],previous if contiguous else {},previous,
                                 days=days or 1,comparable=comparable,
-                                securities=industry_group(company.get("induty_code") or "") == "증권업 · 잠정 참고",
-                                source_limits={"당기": p["source_limits"], "기초": opening_limits})
+                                securities=industry == "증권업 · 잠정 참고",
+                                source_issues={"당기": p["source_issues"], "기초": opening_issues})
         if not days:
             for r in p["ratios"].values():
                 if r["단위"]=="일":
                     r.update(값=None,사유="사업기간 확인 필요")
         p["기간"] = f"{start} ~ {end}" if days else "기간 확인 필요"
     latest = periods[0]["receipt"]
-    _, _, excerpt, business_evidence, notes = filing(latest)
-    return dict(company=company,scope="연결",cutoff=cutoff.isoformat(),
+    _, _, excerpt, business_evidence, notes, _ = filing(latest)
+    scope_name = "연결" if scope=="CFS" else "별도"
+    return dict(company=company,scope=scope_name,cutoff=cutoff.isoformat(),
                 periods=periods[:3][::-1],excerpt=excerpt,business_evidence=business_evidence,
-                financial_evidence=[item for item in notes.get("연결", []) if item["topic"] != "산식 원천"])
-
-
-def annual_contiguous(newer, older):
-    return bool(newer.get("start") and newer.get("end") and older.get("start") and older.get("end")
-                and (newer["start"] - older["end"]).days == 1
-                and abs(((newer["end"] - newer["start"]) - (older["end"] - older["start"])).days) <= 1)
+                financial_evidence=notes.get(scope_name, []))

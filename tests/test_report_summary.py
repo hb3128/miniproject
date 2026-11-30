@@ -21,11 +21,31 @@ class ReportSummaryTests(unittest.TestCase):
         self.assertEqual(len(overview.select(".overview-point")), 4)
         self.assertTrue(all(1 <= len(group.select("li")) <= 3 for group in overview.select(".overview-point")))
         self.assertIn("이익 개선만큼", synthesis.get_text())
-        self.assertIn("카카오게임즈", synthesis.get_text())
+        self.assertIn("사업보고서 발췌", page.select_one("#industry").get_text())
         self.assertTrue(synthesis.select('a[href="#filing-2025"]'))
         self.assertIn("가용현금", opinion.select_one(".analysis-limits").get_text())
         self.assertEqual(len(opinion.select(".monitoring-table tbody tr")), 3)
         self.assertNotIn(opinion.select_one(".opinion-judgment").get_text(), overview.get_text())
+
+    @patch("src.report.report_sections")
+    @patch("src.report.financial_review", return_value=(None, "테스트"))
+    def test_live_report_routes_structured_statements_to_e_sections(self, _, section_review):
+        section_review.return_value = {
+            "industry": [(("산업 근거",), [], [])],
+            "opinion": [(("종합 판단",), [], [])],
+            "monitoring": [(("관찰 지표", "판단 조건"), [], [])],
+        }
+        data = json.loads((ROOT / "data/kakao.json").read_text(encoding="utf8"))
+        page = BeautifulSoup(render(data, live_report=True), "html.parser")
+        supplied = section_review.call_args.kwargs["analysis"]
+        self.assertTrue(section_review.call_args.kwargs["live_report"])
+        self.assertTrue(supplied["comparison_basis"])
+        for row in supplied["statements"]:
+            self.assertIn(row["text"], page.select_one("#statements").get_text())
+        self.assertEqual(len(page.select("#statements table")), 3)
+        self.assertIn("산업 근거", page.select_one("#industry").get_text())
+        self.assertIn("종합 판단", page.select_one("#opinion .opinion-judgment").get_text())
+        self.assertIn("판단 조건", page.select_one("#opinion .monitoring-table").get_text())
 
     def test_missing_data_is_reported_without_zero_assumptions(self):
         review = report_summary({"current": {}, "ratios": {}}, {"comparison": {}, "summary": "실적 확인 필요"}, None)
@@ -41,11 +61,34 @@ class ReportSummaryTests(unittest.TestCase):
         for area in page.select(".ratio-readings .reading"):
             self.assertTrue(area.select(".compact-chart"))
             self.assertLessEqual(len(area.select(".compact-chart")), 2)
-        expected = {key for period in data["periods"] for key in period["ratios"]}
+        expected = {key for period in data["periods"] for key, ratio in period["ratios"].items()
+                    if ratio["값"] is not None or ratio.get("사유") in ("적자전환", "흑자전환")}
         displayed = {row.th.get_text(strip=True).split(" (")[0]
                      for row in page.select(".ratio-table tbody tr:not(.ratio-group)")}
         self.assertLessEqual(expected, displayed)
         self.assertIn("1995.02.16", page.select_one("#company-overview").get_text())
+
+    @patch("src.report.financial_review", return_value=(None, "테스트"))
+    def test_ratio_table_keeps_zero_and_transitions_and_lists_hidden_metrics(self, _):
+        data = json.loads((ROOT / "data/kakao.json").read_text(encoding="utf8"))
+        for i, period in enumerate(data["periods"]):
+            period["ratios"]["매입채무회전율"] = {
+                "값": None, "사유": "당기 매입액 · 공시자료 부족", "단위": "회", "산식": "매입액 ÷ 평균 매입채무",
+            }
+            period["ratios"]["이자보상배율"] = {
+                "값": 0 if i == 1 else None, "사유": None if i == 1 else "이자비용 누락", "단위": "배",
+                "산식": "영업이익 ÷ 이자비용",
+            }
+            period["ratios"]["영업이익증가율"].update(값=None, 사유=("전기 적자", "적자전환", "흑자전환")[i])
+        page = BeautifulSoup(render(data), "html.parser")
+        rows = {row.th.get_text(strip=True).split(" (")[0]: [td.get_text(strip=True) for td in row.select("td")]
+                for row in page.select(".ratio-table tr:has(td)")}
+        self.assertNotIn("매입채무회전율", rows)
+        self.assertEqual(rows["이자보상배율"], ["—", "0.0", "—"])
+        self.assertEqual(rows["영업이익증가율"], ["—", "적자전환", "흑자전환"])
+        appendix = page.select_one("#ratio-limits").get_text(" ", strip=True)
+        self.assertIn("비교표에서 제외된 지표", appendix)
+        self.assertIn("당기 매입액 · 공시자료 부족 · 매입채무회전율 (2023, 2024, 2025년)", appendix)
 
     def test_ratio_chart_keeps_a_gap_and_distinguishes_zero(self):
         periods = [dict(year=year, current={}, ratios={"매출액증가율": {"값": amount}})
@@ -62,3 +105,15 @@ class ReportSummaryTests(unittest.TestCase):
                    {"year":2025,"기간":"2025-01-01 ~ 2025-12-31"}]
         text = report_text("Python의 영업손익 분해에서 당기에는 이익이 늘었습니다(〔E244〕). 전기 대비 개선입니다.", periods)
         self.assertEqual(text,"영업손익 변동요인 분석에서 2025년에는 이익이 늘었습니다. 2024년 대비 개선입니다.")
+        self.assertNotIn("Python", report_text("Python에서 비용을 대조했습니다.", periods))
+
+    @patch("src.report.financial_review")
+    def test_detailed_ratio_sources_are_in_the_appendix(self, review):
+        data = json.loads((ROOT / "data/kakao.json").read_text(encoding="utf8"))
+        review.return_value = ([dict(title="성장성", observation="영업손익을 확인했습니다.", meaning="", question="",
+                                     sources=[dict(text="E1 · 2025년 판관비 · CIS · ifrs-full_Test",
+                                                   receipt="123", year=2025)])], "")
+        page = BeautifulSoup(render(data), "html.parser")
+        self.assertNotIn("ifrs-full_Test", page.select_one("#ratios").get_text())
+        self.assertIn("ifrs-full_Test", page.select_one("#sources").get_text())
+        self.assertTrue(page.select_one('#ratios a[href="#analysis-source-1"]'))

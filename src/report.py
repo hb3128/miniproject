@@ -11,7 +11,13 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 ROOT = Path(__file__).resolve().parents[1]
 env = Environment(loader=FileSystemLoader(ROOT / "templates"), autoescape=select_autoescape())
-MAIN = ["매출액","영업이익","당기순이익","영업활동현금흐름","자산총계","부채총계","자본총계","현금및현금성자산","투자활동현금흐름","재무활동현금흐름"]
+STATEMENT_GROUPS = {
+    "재무상태표": ("자산총계", "유동자산", "현금및현금성자산", "매출채권", "계약자산", "재고자산",
+               "부채총계", "유동부채", "매입채무", "이자부차입금", "자본총계"),
+    "손익계산서": ("매출액", "매출원가", "매출총이익", "판매비와관리비", "영업이익", "이자비용", "당기순이익"),
+    "현금흐름표": ("영업활동현금흐름", "영업활동에서 차감한 이자지급액", "실제 이자지급액", "투자활동현금흐름",
+                "유형자산 취득 현금지출", "무형자산 취득 현금지출", "재무활동현금흐름"),
+}
 AREA_METRICS = {
     "성장성": ("매출액증가율", "영업이익증가율"),
     "수익성": ("매출액영업이익률", "자기자본순이익률"),
@@ -30,6 +36,7 @@ RATIO_GROUPS = {
     "현금흐름 관련 지표": ("영업현금흐름/매출액", "영업현금흐름/당기순이익", FCF, FCF_MARGIN,
                      "현금흐름이자보상배율", "유형자산 취득지출 보상비율", "영업현금흐름/평균차입금"),
 }
+PROFIT_TRANSITIONS = ("적자전환", "흑자전환")
 
 
 def fmt(value, unit="억원"):
@@ -90,8 +97,7 @@ def ratio_display(periods):
         excluded = [key for key in preferred if key not in selected]
         reasons = []
         for key in excluded:
-            reason = periods[-1]["ratios"].get(key,{}).get("사유") or "비교 가능한 연도 자료 부족"
-            reasons.append(f"{key} · {reason}")
+            reasons.append(key)
         areas[area] = dict(charts=[chart(periods,[key],definitions[key]["단위"],line=True,compact=True)
                                    for key in selected], reasons=reasons)
     return definitions,groups,areas
@@ -101,16 +107,19 @@ def report_text(text, periods):
     """Keep technical terms and evidence identifiers out of narrative display."""
     text = re.sub(r"Python(?:의)?\s*(?:영업손익\s*분해|손익\s*분해)", "영업손익 변동요인 분석", text, flags=re.I)
     text = re.sub(r"Python\s*분석상", "재무데이터 분석 결과", text, flags=re.I)
-    text = re.sub(r"\bPython\b", "재무데이터", text, flags=re.I)
-    text = re.sub(r"\bLLM\b|프롬프트", "분석 기준", text, flags=re.I)
+    text = re.sub(r"(?<![A-Za-z])Python(?![A-Za-z])", "재무데이터", text, flags=re.I)
+    text = re.sub(r"(?<![A-Za-z])LLM(?![A-Za-z])|프롬프트|Evidence\s*ID", "분석 기준", text, flags=re.I)
     text = re.sub(r"\s*\([\s,;/〔〕\[\]{}]*E\d+(?:[\s,;/〔〕\[\]{}]+E\d+)*[\s,;/〔〕\[\]{}]*\)", "", text)
     text = re.sub(r"\s*〔E\d+〕|\s*\[E\d+\]|\s*\{E\d+\}", "", text)
     text = re.sub(r"\bE\d+\b", "", text)
+    text = re.sub(r"(?<=\d)억원\b", "억 원", text)
     text = re.sub(r"[,;]\s*(?=\))", "", text)
     if periods[-1].get("기간") and periods[-1]["기간"] != "기간 확인 필요":
-        text = re.sub(r"\b당기(?=\s|[은는이가에의보다])", f"{periods[-1]['year']}년", text)
+        text = re.sub(r"\b당기(?=\s|[은는이가에의보다와과도])", f"{periods[-1]['year']}년", text)
     if annual_pair(periods):
-        text = re.sub(r"(?<!전)\b전기(?=\s+(?!비교열)|[은는이가에의보다])", f"{periods[-2]['year']}년", text)
+        text = re.sub(r"\b전기(?=\s+(?!비교열)|[은는이가에의보다와과도])", f"{periods[-2]['year']}년", text)
+        if annual_pair(periods[:-1]):
+            text = re.sub(r"\b전전기(?=\s|[은는이가에의보다와과도])", f"{periods[-3]['year']}년", text)
     return text
 
 
@@ -128,6 +137,20 @@ def source_label(source):
     text = source["text"]
     parts = text.split(" · ",2)
     return parts[1] if len(parts)>1 else text
+
+
+def ratio_limits(periods, keys, *, include_missing=False):
+    causes = {}
+    for period in periods:
+        for key in keys:
+            item = period["ratios"].get(key, {})
+            cause = item.get("사유")
+            if include_missing and not cause:
+                cause = "공시 계정 또는 산출 결과 없음"
+            if cause:
+                cause = cause.split("산출 불가 · ")[-1]
+                causes.setdefault(cause, {}).setdefault(key, []).append(str(period["year"]))
+    return causes
 
 
 def headline_metrics(periods):
@@ -190,8 +213,8 @@ def render(data, live_report=False, *, embedded=False):
     industry = {"63120":"포털 및 기타 인터넷 정보 매개 서비스업","264":"통신 및 방송 장비 제조업",
                 "411":"건물 건설업","471":"종합 소매업","201":"기초 화학물질 제조업"}
     code = company.get("induty_code") or ""
-    sector = industry.get(code,industry.get(code[:3],f"산업분류 {code}"))
     guide, rules = report_guidance(code)
+    sector = industry.get(code,industry.get(code[:3],f"산업분류 {code}"))
     analysis = commentary(periods, rules, data.get("financial_evidence", ()), guide)
     ai_notes, reason = financial_review(data, analysis, guide)
     errors = reason if isinstance(reason, dict) else {}
@@ -207,10 +230,19 @@ def render(data, live_report=False, *, embedded=False):
     review = report_summary(latest, analysis, guide)
     section_analysis = report_sections(data, review, guide, live_report=live_report, analysis=analysis)
     definitions, ratio_groups, area_charts = ratio_display(periods)
+    hidden_ratios = {key for key in definitions if not any(
+        row.get("값") is not None or row.get("사유") in PROFIT_TRANSITIONS
+        for period in periods if (row := period["ratios"].get(key))
+    )}
+    ratio_groups = {group: [key for key in keys if key not in hidden_ratios]
+                    for group, keys in ratio_groups.items()}
     established, closing_month = company_dates(company)
     return env.get_template("report.html").render(**data,live_report=live_report,embedded=embedded,latest=latest,charts=charts,fmt=fmt,
               analysis=analysis,review=review,section_analysis=section_analysis,guide=guide,fcf_keys=[FCF, FCF_MARGIN],
-              value=value,main=MAIN,sector=sector,kpis=headline_metrics(periods),area_charts=area_charts,
+              value=value,statement_groups=STATEMENT_GROUPS,sector=sector,kpis=headline_metrics(periods),area_charts=area_charts,
+              ratio_limits=ratio_limits(periods, [key for key in definitions if key not in hidden_ratios]),
+              hidden_ratio_limits=ratio_limits(periods, [key for key in definitions if key in hidden_ratios], include_missing=True),
+              profit_transitions=PROFIT_TRANSITIONS,
               ratio_definitions=definitions,ratio_groups=ratio_groups,established=established,closing_month=closing_month,
               analysis_lead=analysis_lead,narrative=lambda text:report_text(text,periods),source_label=source_label,
               css=(ROOT/"static/report.css").read_text(encoding="utf8"))

@@ -114,7 +114,7 @@ def report_summary(latest, analysis, guide):
                if current.get(key) is None]
     if missing:
         limits.append(f"{', '.join(missing)} 자료가 부족해 실제 원리금 상환 여력 판단에 한계가 있습니다.")
-    if segment and segment.get("metric") in ("순매출액", "수익(매출액)"):
+    if segment and segment.get("metric") in ("순매출액", "수익(매출액)", "부문 매출"):
         limits.append("부문별 순매출 변동은 확인했으며, 부문별 영업이익 기여도는 추가 자료가 필요합니다.")
     if not prior:
         limits.append("비교 가능한 전기 수치가 부족해 실적과 재무구조의 변화 방향을 확인하기 어렵습니다.")
@@ -144,11 +144,38 @@ def report_summary(latest, analysis, guide):
         (", ".join([*cash_items, "유형·무형자산 취득 지출"]), "영업현금 조정이 반복되는지와 투자 후 남는 재원을 대조합니다."),
         ("만기별 상환 원금·이자, 사용 제한을 반영한 가용현금", "예상 단기 지급액과 실제 동원 가능한 자금을 비교합니다."),
     ]
+    section_judgment = [performance, cash_judgment, stability]
+    section_monitoring = list(monitoring)
+    if "계약자산" in current and "매출채권" in current:
+        monitoring.insert(0, ("매출채권 회수와 계약자산의 청구 전환",
+                              "공사 실적의 회복이 실제 수금과 단기 상환 재원으로 연결되는지 확인합니다."))
+    current_debt = current.get("이자부차입금")
+    debt_movement = delta("이자부차입금")
+    if debt_movement is not None and debt_movement > 0 and cash is not None:
+        if cash < 0:
+            stability = "영업에서 현금이 유출되는 기간에 이자부차입금도 늘어 내부 현금으로 상환할 여력이 제한적입니다. 만기별 지급 일정과 사용 가능한 현금을 확인해야 합니다."
+        else:
+            stability += " 이자부차입금 절대액은 늘어 당기 영업현금 여력이 유지되는지와 만기 집중 여부가 중요합니다."
+    if cash is not None and cash < 0 and profit is not None and profit > 0:
+        cash_judgment = "영업이익은 흑자를 기록했으나, 영업활동에서는 현금이 유출됐습니다. 운전자본의 현금화 여부와 투자 지출을 함께 봐야 합니다."
+        burden.insert(0, "장부상 영업이익이 현금 순유입으로 이어지지 않아 수금과 단기 지급 일정의 점검이 중요합니다.")
+    elif cash is not None and cash > 0 and fcf is not None and fcf > 0:
+        strength.insert(0, "영업에서 확보한 현금으로 확인된 자산 취득 지출을 충당해 추가 자금조달 부담을 완화했습니다.")
+    if debt_movement is not None and debt_movement > 0 and current_debt is not None:
+        burden.insert(1, "이자부차입금이 늘어났습니다. 영업현금 추세와 차입 만기가 실제 부담을 판단하는 기준입니다.")
+    if profit_change is not None and profit_change > 0:
+        core = ("본업이 흑자로 돌아섰지만, 현금 유출이 이어져 회수 속도가 재무 여력을 좌우합니다."
+                if prior.get("영업이익", 0) < 0 < profit and cash is not None and cash < 0 else
+                "본업의 수익성이 개선됐습니다. 이익 개선이 투자와 상환을 뒷받침할 만큼 이어지는지는 영업현금과 차입 추세로 확인합니다.")
+        if segment and segment.get("leading_increase") and segment["metric"] in ("영업손익", "영업이익(손실)"):
+            core = f"공시된 부문 중 {segment['leading_increase']} 손익 개선이 두드러졌습니다. " + core
+    else:
+        core = f"{performance} {stability}"
     summary = (
-        ("핵심 분석 의견", [analysis["summary"]], ""),
+        ("핵심 분석 의견", [core], ""),
         ("재무적 강점", strength[:2] or ["확보한 수치에서 뚜렷한 개선 요인을 확인하기 어렵습니다."], "strength"),
         ("재무적 부담 요인", burden[:2] or limits[:1] or ["부채의 구성과 만기별 지급 일정을 추가 확인합니다."], "burden"),
-        ("주요 모니터링 사항", [row[0] for row in monitoring[:2]], ""),
+        ("주요 모니터링 사항", [f"{item} · {purpose}" for item, purpose in monitoring[:2]], ""),
     )
-    return dict(overview=summary, relationships=relationships, judgment=[performance,cash_judgment,stability],
-                monitoring=monitoring, limits=limits)
+    return dict(overview=summary, relationships=relationships, judgment=section_judgment,
+                monitoring=section_monitoring, limits=limits)

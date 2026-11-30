@@ -7,19 +7,22 @@ FCF_MARGIN = "FCF 마진율"
 CAPEX_ACCOUNTS = ("유형자산 취득 현금지출", "무형자산 취득 현금지출")
 
 
-def calculate(current, opening, previous, *, days, comparable, bok=False, securities=False, source_limits=None):
+def calculate(current, opening, previous, *, days, comparable, bok=False, securities=False, source_issues=None):
     """금액 사전의 키는 산식표의 계정명이다. 날짜·공시 범위는 호출자가 검증한다."""
     if type(days) is not int or days <= 0 or type(comparable) is not bool:
         raise ValueError("양수인 사업연도 일수와 비교 가능 여부가 필요합니다.")
     results = {}
     values = {}
     observed = {}
+    source_issues = source_issues or {}
 
     def amount(accounts, key, prefix="당기"):
         raw = accounts.get(key)
         if raw is None:
-            reason = (source_limits or {}).get(prefix, {}).get(key)
-            raise ValueError(f"{prefix} {key} · {reason}" if reason else f"{prefix} {key} 누락")
+            issue = source_issues.get(prefix, {}).get(key)
+            if issue:
+                raise ValueError(f"{prefix} {key} · {issue}")
+            raise ValueError(f"{prefix} {key} 누락")
         number = Decimal(str(raw))
         if not number.is_finite():
             raise ValueError(f"{key} 유한한 금액 필요")
@@ -84,9 +87,9 @@ def calculate(current, opening, previous, *, days, comparable, bok=False, securi
     record("부채비율", "%", "기말 부채총계 ÷ 기말 자본총계 × 100",
            lambda: now("부채총계") / positive(now("자본총계"), "자본 0 이하") * 100)
     record("차입금의존도", "%", "기말 이자부차입금 ÷ 기말 자산총계 × 100",
-           lambda: now("이자부차입금") / positive(now("자산총계"), "분모 0 이하 · 자산총계") * 100)
+           lambda: now("이자부차입금") / positive(now("자산총계"), "자산총계 0 이하") * 100)
     record("이자보상배율", "배", "영업이익 ÷ 이자비용",
-           lambda: now("영업이익") / positive(now("이자비용"), "분모 0 이하 · 이자비용"))
+           lambda: now("영업이익") / positive(now("이자비용"), "이자비용 0 이하"))
     record("매출액영업이익률", "%", "영업이익 ÷ 매출액 × 100",
            lambda: now("영업이익") / now("매출액") * 100)
     record("매출액순이익률", "%", "당기순이익 ÷ 매출액 × 100",
@@ -122,36 +125,34 @@ def calculate(current, opening, previous, *, days, comparable, bok=False, securi
     record("현금비율", "%", "기말 현금및현금성자산 ÷ 기말 유동부채 × 100",
            lambda: now("현금및현금성자산") / now("유동부채") * 100, optional=True)
     record("차입금평균이자율", "%", "산정 대상 차입금에 해당하는 이자비용 ÷ 평균 이자부차입금 × 100",
-           lambda: now("산정 대상 차입금에 해당하는 이자비용") /
-           positive(avg("이자부차입금"), "분모 0 이하 · 평균 이자부차입금") * 100, optional=True)
+           lambda: now("산정 대상 차입금에 해당하는 이자비용") / positive(avg("이자부차입금"), "평균 이자부차입금 0 이하") * 100, optional=True)
     record("비유동장기적합률", "%", "기말 비유동자산 ÷ (기말 자본총계 + 기말 비유동부채) × 100",
            lambda: now("비유동자산") / (now("자본총계") + now("비유동부채")) * 100, optional=True)
     record("매출액총이익률", "%", "매출총이익 ÷ 매출액 × 100",
            lambda: now("매출총이익") / now("매출액") * 100, optional=True)
     record("매출채권회전율", "회", "매출액 ÷ 평균 매출채권",
-           lambda: now("매출액") / positive(avg("매출채권"), "분모 0 이하 · 평균 매출채권"), optional=True)
+           lambda: now("매출액") / positive(avg("매출채권"), "평균 매출채권 0 이하"), optional=True)
     record("재고자산회전율", "회", "매출원가 ÷ 평균 재고자산",
            lambda: now("매출원가") / avg("재고자산"), optional=True)
     record("매입채무회전율", "회", "매입액 ÷ 평균 매입채무",
-           lambda: now("매입액") / positive(avg("매입채무"), "분모 0 이하 · 평균 매입채무"), optional=True)
+           lambda: now("매입액") / positive(avg("매입채무"), "평균 매입채무 0 이하"), optional=True)
     record("매출채권회수일수", "일", "해당 사업연도 일수 ÷ 매출채권회전율",
-           lambda: days / positive(metric("매출채권회전율"), "분모 0 이하 · 매출채권회전율"), optional=True)
+           lambda: days / positive(metric("매출채권회전율"), "매출채권회전율 0 이하"), optional=True)
     record("재고보유일수", "일", "해당 사업연도 일수 ÷ 재고자산회전율",
            lambda: days / metric("재고자산회전율"), optional=True)
     record("매입채무지급일수", "일", "해당 사업연도 일수 ÷ 매입채무회전율",
-           lambda: days / positive(metric("매입채무회전율"), "분모 0 이하 · 매입채무회전율"), optional=True)
+           lambda: days / positive(metric("매입채무회전율"), "매입채무회전율 0 이하"), optional=True)
     record("영업순환주기", "일", "재고보유일수 + 매출채권회수일수",
            lambda: metric("재고보유일수") + metric("매출채권회수일수"), optional=True)
     record("현금전환주기", "일", "영업순환주기 − 매입채무지급일수",
            lambda: metric("영업순환주기") - metric("매입채무지급일수"), optional=True)
     record("현금흐름이자보상배율", "배", "이자지급 전 영업활동현금흐름 ÷ 실제 이자지급액",
            lambda: (now("영업활동현금흐름") + now("영업활동에서 차감한 이자지급액")) /
-           positive(now("실제 이자지급액"), "분모 0 이하 · 실제 이자지급액"), optional=True)
+           positive(now("실제 이자지급액"), "실제 이자지급액 0 이하"), optional=True)
     record("유형자산 취득지출 보상비율", "%", "영업활동현금흐름 ÷ 유형자산 취득 현금지출 × 100",
            lambda: now("영업활동현금흐름") / now("유형자산 취득 현금지출") * 100, optional=True)
     record("영업현금흐름/평균차입금", "%", "영업활동현금흐름 ÷ 평균 이자부차입금 × 100",
-           lambda: now("영업활동현금흐름") /
-           positive(avg("이자부차입금"), "분모 0 이하 · 평균 이자부차입금") * 100, optional=True)
+           lambda: now("영업활동현금흐름") / positive(avg("이자부차입금"), "평균 이자부차입금 0 이하") * 100, optional=True)
     if bok:
         for account in ("재고자산", "매입채무"):
             record(f"{account}회전율(한국은행식)", "회", f"매출액 ÷ 평균 {account}",

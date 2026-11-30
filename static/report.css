@@ -270,8 +270,9 @@ footer { padding-top: 22px; scroll-margin-top: 18px; }
     .plots, .cash { grid-template-columns: repeat(2,minmax(0,1fr)); }
     .ratio-charts { grid-template-columns: repeat(2,minmax(0,1fr)); }
     .company-facts { grid-template-columns: repeat(3,minmax(0,1fr)); }
-    .chart, .kpi-grid, .overview-point, tr { break-inside: avoid; }
+    .chart, .kpi-grid, .overview-point, .reading-heading, #overview .plots, #company-overview .company-facts, tr { break-inside: avoid; }
     .ratio-group { break-after: avoid; }
+    #ratio-limits { overflow-wrap: anywhere; }
     .table-scroll { overflow: visible; }
     table { min-width: 0; }
     thead { display: table-header-group; }

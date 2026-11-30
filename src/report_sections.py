@@ -274,7 +274,7 @@ def report_sections(data, review, guide, *, live_report, analysis=None):
         judgments = review.get("judgment", ())
         if judgments:
             base["opinion"] = [((f"{name} · " + " ".join(judgments),), [], [])]
-        evidence = (analysis.get("profit_analysis") or next(iter(analysis.get("statements", ())), ""),
+        evidence = (analysis.get("profit_analysis") or next((item["text"] for item in analysis.get("statements", ()) if item["title"] == "손익"), ""),
                     (analysis.get("cash_explanation") or {}).get("text", ""),
                     judgments[-1] if judgments else "")
         base["monitoring"] = [((item, " ".join(filter(None, (finding, purpose)))), [], [])
@@ -371,7 +371,7 @@ def report_sections(data, review, guide, *, live_report, analysis=None):
             urls = {source["url"]: source["title"] for _, sources, _ in industry
                     for source in sources}
             financial = {key: (analysis or {}).get(key) for key in
-                         ("statements", "profit_analysis", "funding", "cash_explanation", "segment")}
+                         ("statements", "comparison_basis", "profit_analysis", "funding", "cash_explanation", "segment")}
             inputs = {**payload, "검증 수치": financial_values, "산업 및 사업 분석": industry, "재무제표 분석 결과": financial}
             rows = generate("monitoring", MONITORING, inputs)
             if rows:
