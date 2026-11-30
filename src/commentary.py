@@ -141,6 +141,22 @@ def commentary(periods, rules, financial_evidence=(), guide=None):
                 meaning = "매출 감소 폭이 축소됐습니다." if rounded>0 else "전년보다 매출이 줄었습니다."
         notes.append(dict(title=title,key=key,observation=observation,meaning=meaning,question=question))
 
+    for title, keys in (
+        ("안정성", ("차입금의존도", "이자보상배율", "영업현금흐름/평균차입금")),
+        ("활동성", ("매출채권회전율", "매출채권회수일수")),
+    ):
+        note = next(item for item in notes if item["title"] == title)
+        metrics = [
+            f"{key} {value:,.2f}{latest['ratios'][key]['단위']}"
+            for key in keys if (value := ratio(latest, key)) is not None
+        ]
+        if metrics:
+            note["observation"] += f" {year}년 " + " · ".join(metrics) + "."
+    if guide and guide[0] == "건설":
+        next(item for item in notes if item["title"] == "활동성")["question"] += (
+            " 매출채권 회수일수에는 미청구 계약자산이 포함되지 않아 전체 공사대금 회수기간을 나타내지 않습니다."
+        )
+
     statements = [comparison_basis] if comparison_basis else []
     for label,keys in [("재무상태",("자산총계","부채총계","자본총계")),("손익",("매출액","영업이익","당기순이익")),("현금흐름",("영업활동현금흐름","투자활동현금흐름","재무활동현금흐름"))]:
         changes = [(k,current[k]-prior[k]) for k in keys if k in current and k in prior]

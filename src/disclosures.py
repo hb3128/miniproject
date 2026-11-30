@@ -14,6 +14,7 @@ from dotenv import load_dotenv
 from .analysis import CAPEX_ACCOUNTS, calculate
 from .financial_notes import financial_notes
 from .guidelines import industry_group
+from .source_accounts import BALANCES, INPUTS, normalize_ratio_accounts
 
 
 def fetch(endpoint, **params):
@@ -50,7 +51,6 @@ def companies(today):
 # Only consolidated totals. Avoid attributing parent-only income or segment rows to the group.
 ACCOUNTS = {
     "BS": {"자산총계":"ifrs-full_Assets", "부채총계":"ifrs-full_Liabilities",
-           "매출채권":"ifrs-full_TradeReceivables","매입채무":"ifrs-full_TradePayables",
            "자본총계":"ifrs-full_Equity", "유동자산":"ifrs-full_CurrentAssets",
            "유동부채":"ifrs-full_CurrentLiabilities","재고자산":"ifrs-full_Inventories",
            "현금및현금성자산":"ifrs-full_CashAndCashEquivalents",
@@ -58,7 +58,7 @@ ACCOUNTS = {
     "IS": {"매출액":"ifrs-full_Revenue","영업이익":"dart_OperatingIncomeLoss",
            "당기순이익":"ifrs-full_ProfitLoss","매출총이익":"ifrs-full_GrossProfit",
            "판매비와관리비":"dart_TotalSellingGeneralAdministrativeExpenses",
-           "이자비용":"ifrs-full_InterestExpense","매출원가":"ifrs-full_CostOfSales"},
+           "매출원가":"ifrs-full_CostOfSales"},
     "CF": {"투자활동현금흐름":"ifrs-full_CashFlowsFromUsedInInvestingActivities",
            "재무활동현금흐름":"ifrs-full_CashFlowsFromUsedInFinancingActivities",
            "영업활동현금흐름":"ifrs-full_CashFlowsFromUsedInOperatingActivities",
@@ -141,13 +141,12 @@ def report(code, cutoff):
     company = fetch("company.json", corp_code=code)
     if not company:
         raise ValueError("기업 정보를 찾을 수 없습니다.")
-    periods, scope = [], None
+    periods = []
+    construction = (company.get("induty_code") or "").startswith(("41", "42"))
     for year in range(cutoff.year, cutoff.year - 7, -1):
-        for candidate in ([scope] if scope else ["CFS","OFS"]):
-            rows = fetch("fnlttSinglAcntAll.json", corp_code=code, bsns_year=year,
-                         reprt_code="11011", fs_div=candidate).get("list", [])
-            if rows:
-                break
+        rows = fetch("fnlttSinglAcntAll.json", corp_code=code, bsns_year=year,
+                     reprt_code="11011", fs_div="CFS").get("list", [])
+        rows = [row for row in rows if row.get("fs_div", "CFS") == "CFS"]
         if not rows:
             if periods:
                 periods.append(dict(year=year, current={}, ratios={}, evidence={}, receipt=""))
@@ -155,15 +154,35 @@ def report(code, cutoff):
             receipt = rows[0]["rcept_no"]
             if not re.fullmatch(r"\d{14}",receipt) or receipt[:8] > cutoff.strftime("%Y%m%d"):
                 continue
-            scope = candidate
+            rows = [row for row in rows if row["rcept_no"] == receipt]
             current, previous, evidence = accounts(rows)
-            start, end, _, _, _ = filing(receipt)
+            start, end, _, _, note_scopes = filing(receipt)
+            notes = note_scopes.get("연결", [])
+            current_inputs, current_sources, limits = normalize_ratio_accounts(
+                rows, notes, "thstrm_amount", "당기", notes_failed=not note_scopes, construction=construction)
+            previous_inputs, previous_sources, opening_limits = normalize_ratio_accounts(
+                rows, notes, "frmtrm_amount", "전기", notes_failed=not note_scopes, construction=construction)
+            current.update(current_inputs)
+            previous.update(previous_inputs)
+            evidence.update(current_sources)
             periods.append(dict(year=year,current=current,previous=previous, start=start,end=end,
-                                ratios={},evidence=evidence,receipt=receipt))
+                                ratios={},evidence=evidence,receipt=receipt, comparative_sources=previous_sources,
+                                source_limits=limits, opening_limits=opening_limits))
         if len(periods) == 4:
             break
     if not periods:
         raise ValueError("해당 기준일까지 조회 가능한 원화 연간 재무제표가 없습니다.")
+    for newer, older in zip(periods, periods[1:]):
+        if not annual_contiguous(newer, older):
+            continue
+        for key in INPUTS:
+            anchor = "영업이익" if key == "이자비용" else "자산총계" if key in BALANCES else "영업활동현금흐름"
+            if (key not in older["current"] and key in newer["comparative_sources"]
+                    and older["current"].get(anchor) is not None
+                    and older["current"][anchor] == newer["previous"].get(anchor)):
+                older["current"][key] = newer["previous"][key]
+                older["evidence"][key] = newer["comparative_sources"][key]
+                older.setdefault("account_receipts", {})[key] = newer["receipt"]
     for i,p in enumerate(periods[:3]):
         if not p["receipt"]:
             continue
@@ -175,9 +194,26 @@ def report(code, cutoff):
         comparable = bool(contiguous and prior.get("start") and
                           abs(days-((prior["end"]-prior["start"]).days+1))<=1)
         p["comparative"] = previous if comparable else {}
-        p["ratios"] = calculate(p["current"],previous if contiguous else {},previous,
+        opening = previous.copy() if contiguous else {}
+        opening_sources = {}
+        for key in BALANCES:
+            if key in opening and key in p["comparative_sources"]:
+                opening_sources[key] = {"receipt": p["receipt"], "location": p["comparative_sources"][key]}
+            elif (contiguous and comparable and key in prior.get("current", {})
+                    and previous.get("자산총계") is not None
+                    and previous["자산총계"] == prior["current"].get("자산총계")):
+                opening[key] = prior["current"][key]
+                opening_sources[key] = {"receipt": prior.get("account_receipts", {}).get(key, prior["receipt"]),
+                                        "location": prior["evidence"][key]}
+        p["opening_sources"] = opening_sources
+        p["source_limits"] = {key: reason for key, reason in p["source_limits"].items() if key not in p["current"]}
+        opening_limits = p.pop("opening_limits")
+        if not contiguous:
+            opening_limits = dict.fromkeys(BALANCES, "공시자료 부족 · 기초 기준일 대조 불가")
+        p["ratios"] = calculate(p["current"],opening,previous,
                                 days=days or 1,comparable=comparable,
-                                securities=industry_group(company.get("induty_code") or "") == "증권업 · 잠정 참고")
+                                securities=industry_group(company.get("induty_code") or "") == "증권업 · 잠정 참고",
+                                source_limits={"당기": p["source_limits"], "기초": opening_limits})
         if not days:
             for r in p["ratios"].values():
                 if r["단위"]=="일":
@@ -185,7 +221,12 @@ def report(code, cutoff):
         p["기간"] = f"{start} ~ {end}" if days else "기간 확인 필요"
     latest = periods[0]["receipt"]
     _, _, excerpt, business_evidence, notes = filing(latest)
-    scope_name = "연결" if scope=="CFS" else "별도"
-    return dict(company=company,scope=scope_name,cutoff=cutoff.isoformat(),
+    return dict(company=company,scope="연결",cutoff=cutoff.isoformat(),
                 periods=periods[:3][::-1],excerpt=excerpt,business_evidence=business_evidence,
-                financial_evidence=notes.get(scope_name, []))
+                financial_evidence=[item for item in notes.get("연결", []) if item["topic"] != "산식 원천"])
+
+
+def annual_contiguous(newer, older):
+    return bool(newer.get("start") and newer.get("end") and older.get("start") and older.get("end")
+                and (newer["start"] - older["end"]).days == 1
+                and abs(((newer["end"] - newer["start"]) - (older["end"] - older["start"])).days) <= 1)
