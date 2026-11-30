@@ -2,8 +2,12 @@
 from decimal import Decimal
 from fractions import Fraction
 
+FCF = "잉여현금흐름"
+FCF_MARGIN = "FCF 마진율"
+CAPEX_ACCOUNTS = ("유형자산 취득 현금지출", "무형자산 취득 현금지출")
 
-def calculate(current, opening, previous, *, days, comparable, bok=False):
+
+def calculate(current, opening, previous, *, days, comparable, bok=False, securities=False):
     """금액 사전의 키는 산식표의 계정명이다. 날짜·공시 범위는 호출자가 검증한다."""
     if type(days) is not int or days <= 0 or type(comparable) is not bool:
         raise ValueError("양수인 사업연도 일수와 비교 가능 여부가 필요합니다.")
@@ -54,6 +58,11 @@ def calculate(current, opening, previous, *, days, comparable, bok=False):
         observed[key] = str(values[key])
         return values[key]
 
+    def free_cash_flow():
+        if securities:
+            raise ValueError("증권업에는 제조업식 FCF 적용 보류")
+        return now("영업활동현금흐름") - sum(abs(now(key)) for key in CAPEX_ACCOUNTS)
+
     def record(name, unit, formula, operation, optional=False):
         observed.clear()
         reason = None
@@ -101,6 +110,10 @@ def calculate(current, opening, previous, *, days, comparable, bok=False):
            lambda: now("영업활동현금흐름") / now("매출액") * 100)
     record("영업현금흐름/당기순이익", "%", "영업활동현금흐름 ÷ 당기순이익 × 100",
            lambda: now("영업활동현금흐름") / positive(now("당기순이익"), "당기순이익 0 이하") * 100)
+    record(FCF, "억원", "영업활동현금흐름 − 유형·무형자산 취득 현금지출",
+           free_cash_flow)
+    record(FCF_MARGIN, "%", "잉여현금흐름 ÷ 매출액 × 100",
+           lambda: metric(FCF) / positive(now("매출액"), "매출액 0 이하") * 100)
     record("듀퐁 ROE 분해", "%", "(당기순이익 ÷ 매출액) × (매출액 ÷ 평균 자산총계) × (평균 자산총계 ÷ 평균 자본총계) × 100",
            lambda: (now("당기순이익") / now("매출액")) * (now("매출액") / avg("자산총계")) * (avg("자산총계") / positive(avg("자본총계"), "자본 0 이하")) * 100)
     record("당좌비율", "%", "(기말 유동자산 − 기말 재고자산) ÷ 기말 유동부채 × 100",

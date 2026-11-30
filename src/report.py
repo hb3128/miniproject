@@ -1,5 +1,7 @@
 from pathlib import Path
+from .analysis import FCF, FCF_MARGIN, calculate
 from .commentary import commentary, review_question
+from .guidelines import report_guidance
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -37,17 +39,26 @@ def value(period, key):
     return period["ratios"].get(key,{}).get("값")
 
 
-def render(data, live_report=False):
-    periods = data["periods"]
+def render(data, live_report=False, *, embedded=False):
+    periods = []
+    for period in data["periods"]:
+        ratios = period["ratios"]
+        if period["receipt"] and FCF not in ratios:
+            updated = calculate(period["current"], {}, {}, days=1, comparable=False)
+            ratios = {**ratios, FCF: updated[FCF], FCF_MARGIN: updated[FCF_MARGIN]}
+        periods.append({**period, "ratios": ratios})
+    data = {**data, "periods": periods}
     latest = periods[-1]
     charts = [chart(periods,["매출액"],"억원"),chart(periods,["매출액영업이익률"],"%"),
               chart(periods,["당기순이익","영업활동현금흐름"],"억원")]
     company = data["company"]
     industry = {"63120":"포털 및 기타 인터넷 정보 매개 서비스업","264":"통신 및 방송 장비 제조업",
                 "411":"건물 건설업","471":"종합 소매업","201":"기초 화학물질 제조업"}
-    code = company.get("induty_code","")
+    code = company.get("induty_code") or ""
     sector = industry.get(code,industry.get(code[:3],f"산업분류 {code}"))
-    analysis = commentary(periods)
+    guide, rules = report_guidance(code)
+    analysis = commentary(periods, rules)
     question = review_question(data,analysis) if live_report else None
-    return env.get_template("report.html").render(**data,live_report=live_report,latest=latest,charts=charts,fmt=fmt,
-              analysis=analysis,question=question,value=value,main=MAIN,sector=sector,css=(ROOT/"static/report.css").read_text(encoding="utf8"))
+    return env.get_template("report.html").render(**data,live_report=live_report,embedded=embedded,latest=latest,charts=charts,fmt=fmt,
+              analysis=analysis,question=question,guide=guide,fcf_keys=[FCF, FCF_MARGIN],
+              value=value,main=MAIN,sector=sector,css=(ROOT/"static/report.css").read_text(encoding="utf8"))

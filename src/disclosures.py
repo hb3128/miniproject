@@ -11,7 +11,8 @@ import requests
 from bs4 import BeautifulSoup
 from dotenv import load_dotenv
 
-from .analysis import calculate
+from .analysis import CAPEX_ACCOUNTS, calculate
+from .guidelines import industry_group
 
 
 def fetch(endpoint, **params):
@@ -48,6 +49,7 @@ def companies(today):
 # Only consolidated totals. Avoid attributing parent-only income or segment rows to the group.
 ACCOUNTS = {
     "BS": {"자산총계":"ifrs-full_Assets", "부채총계":"ifrs-full_Liabilities",
+           "매출채권":"ifrs-full_TradeReceivables",
            "자본총계":"ifrs-full_Equity", "유동자산":"ifrs-full_CurrentAssets",
            "유동부채":"ifrs-full_CurrentLiabilities","재고자산":"ifrs-full_Inventories",
            "현금및현금성자산":"ifrs-full_CashAndCashEquivalents",
@@ -58,7 +60,11 @@ ACCOUNTS = {
     "CF": {"투자활동현금흐름":"ifrs-full_CashFlowsFromUsedInInvestingActivities",
            "재무활동현금흐름":"ifrs-full_CashFlowsFromUsedInFinancingActivities",
            "영업활동현금흐름":"ifrs-full_CashFlowsFromUsedInOperatingActivities",
-           "유형자산 취득 현금지출":"ifrs-full_PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities"}
+           "유형자산 취득 현금지출":"ifrs-full_PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities",
+           "무형자산 취득 현금지출":"ifrs-full_PurchaseOfIntangibleAssetsClassifiedAsInvestingActivities",
+           "기초현금":"dart_CashAndCashEquivalentsAtBeginningOfPeriodCf",
+           "기말현금":"dart_CashAndCashEquivalentsAtEndOfPeriodCf",
+           "현금 환율변동효과":"ifrs-full_EffectOfExchangeRateChangesOnCashAndCashEquivalents"}
 }
 
 
@@ -69,13 +75,18 @@ def accounts(rows):
             for division in ([sheet, "CIS"] if sheet == "IS" else [sheet]):
                 hits = [r for r in rows if r["sj_div"] == division and r["account_id"] == identifier
                         and r.get("currency") == "KRW" and r.get("account_detail", "-") in ("-", "", None)]
+                if not hits and name in CAPEX_ACCOUNTS:
+                    label = name[:4] + "의취득"
+                    hits = [r for r in rows if r["sj_div"] == "CF" and r.get("currency") == "KRW"
+                            and r.get("account_detail", "-") in ("-", "", None)
+                            and "".join(r["account_nm"].split()) in (label, label.replace("의", ""))]
                 if len(hits) != 1:
                     continue
                 row = hits[0]
                 for column, out in [("thstrm_amount", current), ("frmtrm_amount", prior)]:
-                    raw = str(row.get(column) or "").replace(",", "")
+                    raw = str(row.get(column, "")).replace(",", "").strip()
                     if re.fullmatch(r"-?\d+", raw):
-                        out[name] = abs(int(raw)) if name in ("매출원가","유형자산 취득 현금지출") else int(raw)
+                        out[name] = abs(int(raw)) if name == "매출원가" or name in CAPEX_ACCOUNTS else int(raw)
                 evidence[name] = f"{division} · {row['account_nm']} · {identifier}"
                 break
     if all(k in current for k in ("자산총계","부채총계","자본총계")) and current["자산총계"] != current["부채총계"] + current["자본총계"]:
@@ -162,7 +173,8 @@ def report(code, cutoff):
         comparable = bool(contiguous and prior.get("start") and
                           abs(days-((prior["end"]-prior["start"]).days+1))<=1)
         p["ratios"] = calculate(p["current"],previous if contiguous else {},previous,
-                                days=days or 1,comparable=comparable)
+                                days=days or 1,comparable=comparable,
+                                securities=industry_group(company.get("induty_code") or "") == "증권업 · 잠정 참고")
         if not days:
             for r in p["ratios"].values():
                 if r["단위"]=="일":
