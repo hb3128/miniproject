@@ -96,7 +96,9 @@ JSON 객체의 키는 다섯 영역명이다. 각 값은 {"text":"3~5문장","re
 각 영역은 서로 다른 근거 ID 둘 이상을 인용한다. 수치를 직접 쓰거나 계산하지 않는다. 금액·비율을 인용할 때 {E번호}만 쓰면
 프로그램이 해당 value 전체(단위 포함)로 치환한다. 숫자가 없는 서술도 refs로 근거를 밝힌다. 연도는 당기·전기 등으로 표현한다.
 근거를 나열하는 대신 가장 중요한 관계를 독자가 이해할 수 있게 쓴다. ID를 문장 끝에 인용 표시처럼 붙이지 않는다.
-수치 없이 분석해도 된다. 치환은 꼭 필요한 단일 수치만 영역별 두 개 이내로 사용하고 나머지 ID는 refs에만 넣는다.
+각 영역에서 의미 있는 금액이나 비율을 하나 또는 두 개 골라 본문에 {E번호}로 넣는다.
+지표명과 비교 기간을 문장에 명시한다. 가령 "당기 영업이익률은 {E123}로 높아졌다"처럼 쓴다.
+본문에 수치를 넣기 어렵다면 관련 수치 근거 ID를 refs 앞에 배치한다. 프로그램이 검증된 값을 본문 아래에 표시한다.
 원문 발췌, 계산 해설, 산출 불가 사유처럼 긴 자료를 본문에 치환하지 않는다. 전년 마진 비교는 당기 공시 비교열의 전기 마진을 우선한다.
 자료에 없는 원인, 수치, 전망을 만들지 않는다."""
 
@@ -124,6 +126,7 @@ def validate_section(area, row, facts):
     if not isinstance(refs,list) or any(not isinstance(key, str) or key not in facts for key in refs) or len(set(refs))<2:
         raise ValueError("근거 ID 오류")
     parts = []
+    inline_values = set()
     for field in ("text","followup"):
         sentence = row[field]
         if not isinstance(sentence,str) or not sentence.strip() or len(sentence)>1600:
@@ -136,6 +139,7 @@ def validate_section(area, row, facts):
                        lambda match: "해당 연도" if match[1] in years else match[0], prose)
         if re.search(r"[\d{}]",prose) or any(key not in facts for key in inline):
             raise ValueError("검증되지 않은 수치")
+        inline_values.update(key for key in inline if SCALAR.fullmatch(facts[key]["value"]))
         # An inline ID is also an explicit citation. Keep qualitative evidence in the source list.
         refs = list(dict.fromkeys([*refs,*inline]))
         def substitute(match):
@@ -144,7 +148,10 @@ def validate_section(area, row, facts):
         parts.append(TOKEN.sub(substitute,sentence))
     sources = [dict(text=f"{key} · {facts[key]['year']}년 {facts[key]['label']} · {facts[key]['source']}",
                     year=facts[key]["year"], receipt=facts[key].get("receipt")) for key in refs]
-    return dict(title=area, observation=parts[0], meaning="", question=parts[1], sources=sources)
+    figures = [f"{facts[key]['year']}년 공시 · {facts[key]['label']} {facts[key]['value']}"
+               for key in refs if key not in inline_values and SCALAR.fullmatch(facts[key]["value"])]
+    return dict(title=area, observation=parts[0], meaning="", question=parts[1], sources=sources,
+                figures=figures[:max(0, 2-len(inline_values))])
 
 
 def financial_review(data, analysis, guide):
@@ -175,7 +182,7 @@ def financial_review(data, analysis, guide):
                 retry_task = (f"{PROMPT}\n이번 호출은 다음 영역만 다시 작성한다. {', '.join(retry_areas)}. "
                               f"이전 검증 결과는 {json.dumps(errors, ensure_ascii=False)}이다. "
                               "본문과 추가 확인에는 숫자, 연도, 근거 토큰을 쓰지 말고 방향과 관계를 설명한다. "
-                              "근거 ID는 refs에만 실제 존재하는 값으로 넣는다.")
+                              "근거 ID는 refs에만 실제 존재하는 값으로 넣고, 본문을 뒷받침하는 단일 수치 근거를 먼저 배치한다.")
                 try:
                     retry = request(client.with_options(timeout=25), retry_areas, retry_task)
                     recovered = validate(retry, payload["facts"], partial=True, areas=retry_areas, errors=errors)

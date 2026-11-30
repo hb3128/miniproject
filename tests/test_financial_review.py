@@ -21,6 +21,12 @@ class FinancialReviewTests(unittest.TestCase):
         notes = validate(json.dumps(self.rows),self.facts)
         self.assertEqual(len(notes),5)
         self.assertIn("7.5%",notes[0]["observation"])
+        self.assertEqual(notes[0]["figures"], ["2025년 공시 · 매출증가율 2.0%"])
+
+    def test_displays_cited_figures_below_text_only_analysis(self):
+        self.rows["성장성"]["text"] = "매출이 증가하면서 영업이익률도 높아졌습니다."
+        note = validate(json.dumps(self.rows), self.facts)[0]
+        self.assertEqual(note["figures"], ["2025년 공시 · 영업이익률 7.5%", "2025년 공시 · 매출증가율 2.0%"])
 
     def test_reject_invalid_structure_reference_and_number(self):
         for row in [dict(text="임의 수치 70%",refs=["E1","E2"],followup="확인"),
