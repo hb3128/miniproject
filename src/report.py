@@ -60,13 +60,15 @@ def render(data, live_report=False, *, embedded=False):
     guide, rules = report_guidance(code)
     analysis = commentary(periods, rules, data.get("financial_evidence", ()), guide)
     ai_notes, reason = financial_review(data, analysis, guide)
-    analysis["mode"] = "AI 분석" if ai_notes else f"Python 규칙 기반 분석 · {reason}"
-    if ai_notes:
-        by_title = {note["title"]: note for note in ai_notes}
-        if len(by_title) < len(analysis["notes"]):
+    errors = reason if isinstance(reason, dict) else {}
+    analysis["mode"] = "AI 분석" if ai_notes else f"Python 규칙 기반 분석 · {reason if isinstance(reason, str) else 'AI 응답 검증 실패'}"
+    if ai_notes or errors:
+        by_title = {note["title"]: note for note in (ai_notes or [])}
+        if by_title and len(by_title) < len(analysis["notes"]):
             analysis["mode"] = f"AI 분석 {len(by_title)}개 영역 · 나머지는 Python 규칙 기반 분석"
         analysis["notes"] = [
-            by_title.get(note["title"], {**note, "fallback": True}) for note in analysis["notes"]
+            by_title.get(note["title"], {**note, "fallback": errors.get(note["title"], "AI 응답 검증 실패")})
+            for note in analysis["notes"]
         ]
     return env.get_template("report.html").render(**data,live_report=live_report,embedded=embedded,latest=latest,charts=charts,fmt=fmt,
               analysis=analysis,guide=guide,fcf_keys=[FCF, FCF_MARGIN],

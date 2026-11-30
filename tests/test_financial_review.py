@@ -1,5 +1,6 @@
 import json
 import os
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -46,6 +47,24 @@ class FinancialReviewTests(unittest.TestCase):
     @patch.dict(os.environ,{"OPENAI_API_KEY":"","REPORT_AI_REVIEW":"1"})
     def test_missing_key(self, _):
         self.assertIsNone(financial_review({}, {}, None)[0])
+
+    @patch.dict(os.environ,{"OPENAI_API_KEY":"test","REPORT_AI_REVIEW":"1"})
+    @patch("src.ai_analysis.OpenAI")
+    def test_retries_only_invalid_area_and_preserves_other_notes(self, constructor):
+        client = constructor.return_value.__enter__.return_value
+        client.with_options.return_value = client
+        growth = self.rows["성장성"]
+        invalid = {**self.rows, "성장성": {**growth, "text": "미검증 수치 70%"}}
+        def response(rows):
+            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(rows)))])
+        create = client.chat.completions.create
+        create.side_effect = [response(invalid), response({"성장성": growth})]
+        with patch("src.ai_analysis.packet", return_value={"facts": self.facts}):
+            notes, errors = financial_review({}, {}, None)
+        self.assertEqual({row["title"] for row in notes}, set(AREAS))
+        self.assertEqual(errors, {})
+        self.assertEqual(create.call_count, 2)
+        self.assertEqual(create.call_args.kwargs["response_format"]["json_schema"]["schema"]["required"], ["성장성"])
 
     @patch.dict(os.environ,{"OPENAI_API_KEY":"test","REPORT_AI_REVIEW":"1"})
     @patch("src.ai_analysis.OpenAI",side_effect=OpenAIError("test"))

@@ -101,17 +101,19 @@ JSON 객체의 키는 다섯 영역명이다. 각 값은 {"text":"3~5문장","re
 자료에 없는 원인, 수치, 전망을 만들지 않는다."""
 
 
-def validate(raw, facts, *, partial=False):
+def validate(raw, facts, *, partial=False, areas=AREAS, errors=None):
     obj = json.loads(raw)
-    if not isinstance(obj, dict) or set(obj)!=set(AREAS):
+    if not isinstance(obj, dict) or set(obj)!=set(areas):
         raise ValueError("분석 영역 오류")
     notes = []
-    for area in AREAS:
+    for area in areas:
         try:
             notes.append(validate_section(area, obj[area], facts))
-        except ValueError:
+        except ValueError as exc:
             if not partial:
                 raise
+            if errors is not None:
+                errors[area] = str(exc)
     return notes
 
 
@@ -155,16 +157,34 @@ def financial_review(data, analysis, guide):
                              "refs":{"type":"array","items":{"type":"string"},
                                      "description":"실제 근거 ID를 서로 다르게 두 개 이상."},
                              "followup":{"type":"string","description":"숫자를 직접 쓰지 않은 추가 확인 사항."}}}
-    schema = {"type":"object","additionalProperties":False,"required":list(AREAS),
-              "properties":{area:section for area in AREAS}}
+    def request(client, areas, task):
+        schema = {"type":"object","additionalProperties":False,"required":list(areas),
+                  "properties":{area:section for area in areas}}
+        response = client.chat.completions.create(model=os.getenv("OPENAI_DEFAULT_MODEL") or "gpt-4o-mini",
+            response_format={"type":"json_schema","json_schema":{"name":"financial_analysis","strict":True,"schema":schema}},messages=[
+                {"role":"system","content":task},
+                {"role":"user","content":json.dumps(payload,ensure_ascii=False)}])
+        return response.choices[0].message.content
+
+    errors = {}
     try:
         with OpenAI(timeout=90,max_retries=0) as client:
-            response = client.chat.completions.create(model=os.getenv("OPENAI_DEFAULT_MODEL") or "gpt-4o-mini",
-                response_format={"type":"json_schema","json_schema":{"name":"financial_analysis","strict":True,"schema":schema}},messages=[
-                    {"role":"system","content":PROMPT},
-                    {"role":"user","content":json.dumps(payload,ensure_ascii=False)}])
-        notes = validate(response.choices[0].message.content, payload["facts"], partial=True)
-        return notes, "" if len(notes) == len(AREAS) else "AI 응답 검증 실패"
+            notes = validate(request(client, AREAS, PROMPT), payload["facts"], partial=True, errors=errors)
+            if errors:
+                retry_areas = tuple(errors)
+                retry_task = (f"{PROMPT}\n이번 호출은 다음 영역만 다시 작성한다. {', '.join(retry_areas)}. "
+                              f"이전 검증 결과는 {json.dumps(errors, ensure_ascii=False)}이다. "
+                              "본문과 추가 확인에는 숫자, 연도, 근거 토큰을 쓰지 말고 방향과 관계를 설명한다. "
+                              "근거 ID는 refs에만 실제 존재하는 값으로 넣는다.")
+                try:
+                    retry = request(client.with_options(timeout=25), retry_areas, retry_task)
+                    recovered = validate(retry, payload["facts"], partial=True, areas=retry_areas, errors=errors)
+                except (OpenAIError, ValueError, TypeError, IndexError, AttributeError):
+                    recovered = []
+                for note in recovered:
+                    errors.pop(note["title"])
+                notes.extend(recovered)
+        return notes, errors
     except OpenAIError as exc:
         return None, f"API 호출 실패 ({type(exc).__name__})"
     except (ValueError,KeyError,TypeError,IndexError,AttributeError):
