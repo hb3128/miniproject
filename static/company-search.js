@@ -3,6 +3,8 @@ const field = search.elements.q;
 const popup = search.querySelector(".company-suggestions");
 const list = popup.querySelector('[role="listbox"]');
 const status = popup.querySelector('[role="status"]');
+const loading = document.querySelector(".report-loading");
+const loadingLabel = loading.querySelector('[role="status"]');
 
 let timer;
 let request;
@@ -31,7 +33,14 @@ function closePopup() {
 }
 
 function openCompany(company) {
+    showLoading("기업 보고서를 불러오는 중입니다.");
     window.location.assign("/report?" + new URLSearchParams({code: company.code}));
+}
+
+function showLoading(message) {
+    closePopup();
+    loadingLabel.textContent = message;
+    if (!loading.open) loading.showModal();
 }
 
 function highlight(index) {
@@ -85,7 +94,7 @@ async function loadCandidates(query) {
 function queueSearch() {
     closePopup();
     const query = field.value.trim();
-    if (query) timer = setTimeout(() => loadCandidates(query), 220);
+    if (query) timer = setTimeout(() => loadCandidates(query), 100);
 }
 
 field.addEventListener("compositionstart", closePopup);
@@ -93,7 +102,9 @@ field.addEventListener("compositionend", queueSearch);
 field.addEventListener("input", event => {
     if (!event.isComposing) queueSearch();
 });
-field.addEventListener("focus", queueSearch);
+search.addEventListener("submit", () => {
+    showLoading("기업을 검색하고 있습니다. 일치하는 기업이 하나면 보고서를 불러옵니다.");
+});
 field.addEventListener("keydown", event => {
     if (event.isComposing || event.keyCode === 229) return;
     if (event.key === "Escape" || event.key === "Tab") {
@@ -113,4 +124,15 @@ field.addEventListener("keydown", event => {
 document.addEventListener("pointerdown", event => {
     if (!search.contains(event.target)) closePopup();
 });
+document.addEventListener("click", event => {
+    if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    const link = event.target.closest('a[href^="/report?"], a[href="/sample"]');
+    if (link && (!link.target || link.target === "_self")) {
+        showLoading("기업 보고서를 불러오는 중입니다.");
+    }
+});
+loading.addEventListener("cancel", event => event.preventDefault());
 window.addEventListener("pagehide", closePopup);
+window.addEventListener("pageshow", () => {
+    if (loading.open) loading.close();
+});

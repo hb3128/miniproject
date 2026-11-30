@@ -1,5 +1,5 @@
 <!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{{ company.stock_name or company.corp_name }} · 기업재무분석</title><style>{{ css|safe }}</style>
-{% if not embedded %}<nav><div><b class="mark">▥</b> 공시분석실</div>{% include 'company_search.html' %}<a class="download" href="/pdf{% if live_report %}?code={{ company.corp_code }}{% endif %}">PDF 다운로드 ↓</a><button onclick="window.print()">인쇄</button></nav>{% endif %}
+{% if not embedded %}<nav><a class="home-link" href="/">홈</a>{% include 'company_search.html' %}<a class="download" href="/pdf{% if live_report %}?code={{ company.corp_code }}{% endif %}">PDF 다운로드 ↓</a><button onclick="window.print()">인쇄</button></nav>{% endif %}
 <main><header><small>기업 재무분석보고서</small><h1>{{ company.stock_name or company.corp_name }}</h1><p>{{ sector }}　·　{{ company.stock_code or company.corp_code }}　·　{{ scope }}재무제표</p><div class="date">분석 기준일 <b>{{ cutoff }}</b></div></header>
 <div class="grid"><article><section><h2>종합 분석 요약</h2>
 {% set profit=value(latest,'영업이익') %}{% set cash=value(latest,'영업활동현금흐름') %}

@@ -54,7 +54,13 @@ nav .download{color:white;text-decoration:none;border:1px solid #7290a8;border-r
 }
 @media print{section{margin-bottom:8px}h2{margin:9px 0 6px}th,td{line-height:1.35;padding:2px 5px}.cash figure{max-width:245px}footer{margin-top:8px}footer p{margin:2px 0}header{margin-bottom:12px}header h1{font-size:34px}}
 .search-screen{min-height:100svh;display:grid;place-items:center;margin:0;background:radial-gradient(ellipse at 80% 12%,#dcecf1 0,transparent 48%),linear-gradient(135deg,#f8fafb,#edf2f6);color:#183650}
-.search-brand{position:absolute;top:24px;left:clamp(20px,5vw,80px);font-weight:750;letter-spacing:-.04em}.search-brand a{text-decoration:none;color:#173956}
+.home-link{margin-right:auto;color:white;text-decoration:none;font-weight:700;padding:6px 12px;border:1px solid #7290a8;border-radius:3px}
+.home-link:hover,.home-link:focus-visible{background:#244565}
+.report-loading{width:min(90vw,390px);border:1px solid #a6becb;border-radius:16px;padding:24px;color:#183650;background:white;box-shadow:0 14px 38px #173a5533;text-align:center;white-space:normal}
+.report-loading::backdrop{background:#122d4c80}
+.report-loading-spinner{display:block;margin:0 auto 12px;width:30px;height:30px;border:3px solid #dbe8ef;border-top-color:#246986;border-radius:50%;animation:report-loading-spin .8s linear infinite}
+@keyframes report-loading-spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.report-loading-spinner{animation:none}}
 main.lookup{width:min(640px,92vw);margin:82px auto;padding:32px 12px;text-align:center;background:transparent;box-shadow:none}
 .lookup h1{font-size:clamp(34px,6vw,54px);letter-spacing:-.075em}.lookup-intro{color:#4b6273;margin:14px 0 25px}
 .lookup .company-search{width:100%;margin:auto;background:white;border:1px solid #a6becb;box-shadow:0 14px 38px #173a5514;border-radius:16px;padding:7px}.lookup .company-search:focus-within{outline:2px solid #468298;outline-offset:2px}
