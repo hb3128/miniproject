@@ -1,5 +1,5 @@
 <form action="/search" class="company-search">
-  <input name="q" aria-label="기업명 또는 종목코드" placeholder="기업명 또는 종목코드"
+  <input id="company-query" name="q" aria-label="기업명 또는 종목코드" placeholder="예시  삼성전자, 005930"
          autocomplete="off" required maxlength="100">
   <button type="submit">기업 검색</button>
   <div class="company-suggestions" hidden>
@@ -7,4 +7,8 @@
     <ul id="company-options" role="listbox" aria-label="기업 후보"></ul>
   </div>
 </form>
+<dialog class="report-loading" aria-labelledby="report-loading-label">
+  <span class="report-loading-spinner" aria-hidden="true"></span>
+  <p id="report-loading-label" role="status">검색 결과를 불러오는 중입니다.</p>
+</dialog>
 <script defer src="/static/company-search.js"></script>
