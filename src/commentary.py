@@ -35,8 +35,8 @@ def analyze_notes(evidence):
     def locations(rows):
         return list(dict.fromkeys(location for _, _, current, previous in rows for location in (current, previous)))
 
-    segment = None
-    for metric in ("영업이익(손실)", "영업손익", "순매출액", "수익(매출액)"):
+    segment_views = []
+    for metric in ("영업이익(손실)", "영업손익", "순매출액", "수익(매출액)", "부문 매출"):
         rows = changes.get(("부문", metric), [])
         positive = sorted((row for row in rows if row[0] > 0), reverse=True)[:2]
         negative = sorted(row for row in rows if row[0] < 0)[:1]
@@ -46,11 +46,9 @@ def analyze_notes(evidence):
                 parts.append(f"{describe(positive)}에서 {metric}이 증가했습니다.")
             if negative:
                 parts.append(f"{describe(negative)}에서는 {metric}이 감소했습니다.")
-            if metric in ("순매출액", "수익(매출액)"):
-                parts.append("부문별 영업이익 기여도를 판단하려면 대응되는 부문 영업손익이 필요합니다.")
-            segment = dict(text=" ".join(parts), locations=locations(positive+negative), metric=metric,
-                           leading_increase=positive[0][1] if positive else None)
-            break
+            segment_views.append(dict(text=" ".join(parts), locations=locations(positive+negative), metric=metric,
+                                      leading_increase=positive[0][1] if positive else None))
+    segment = {**segment_views[0], "views": segment_views} if segment_views else None
 
     cash = None
     rows = changes.get(("영업현금", None), [])
@@ -68,6 +66,56 @@ def analyze_notes(evidence):
         cash = dict(text=" ".join(parts), locations=locations(selected),
                     adjustment_names=[row[1] for row in selected])
     return segment, cash
+
+
+def statement_review(current, prior, year, prior_year):
+    def money(value):
+        return f"{value/1e8:,.1f}억 원"
+
+    def compare(key):
+        if key not in current:
+            return ""
+        after = money(current[key])
+        return f"{key} {money(prior[key])} → {after}" if key in prior else f"{key} {after}"
+
+    def share(account, base):
+        if account not in current or current.get(base, 0) <= 0:
+            return ""
+        level = current[account] / current[base] * 100
+        if account in prior and prior.get(base, 0) > 0:
+            return f"{prior[account] / prior[base] * 100:.1f}% → {level:.1f}%"
+        return f"{level:.1f}%"
+
+    assets = []
+    for key in ("재고자산", "매출채권", "계약자산"):
+        if percent := share(key, "자산총계"):
+            assets.append(f"총자산 대비 {key} 비중 {percent}")
+    structure = [compare(key) for key in ("이자부차입금", "자본총계") if key in current]
+    if all(key in current for key in ("유동자산", "유동부채")):
+        working = current["유동자산"] - current["유동부채"]
+        old_working = prior["유동자산"] - prior["유동부채"] if all(key in prior for key in ("유동자산","유동부채")) else None
+        structure.append(f"유동자산과 유동부채의 차액 {money(working)}" if old_working is None else
+                         f"유동자산과 유동부채의 차액 {money(old_working)} → {money(working)}")
+    costs = [f"{label} {percent}" for key, label in (("매출원가","매출원가율"), ("판매비와관리비","판관비율"))
+             if (percent := share(key, "매출액"))]
+    cash = [compare(key) for key in ("영업활동현금흐름", "투자활동현금흐름", "재무활동현금흐름") if key in current]
+    capex = sum(current[key] for key in CAPEX_ACCOUNTS) if all(key in current for key in CAPEX_ACCOUNTS) else None
+    if capex is not None:
+        cash.append(f"유형·무형자산 취득 현금지출 {money(capex)}")
+    prefix = f"{prior_year}년 대비 {year}년" if prior else f"{year}년"
+    groups = (("재무상태", assets + structure), ("손익", costs), ("현금흐름", cash))
+    result = [dict(title=title, text=f"{prefix} · " + " · ".join(points), meaning="") for title, points in groups if points]
+    by_title = {item["title"]: item for item in result}
+    if ("재무상태" in by_title and all(key in current and key in prior for key in ("매출채권", "매출액"))
+            and current["매출채권"] > prior["매출채권"] and current["매출액"] < prior["매출액"]):
+        by_title["재무상태"]["meaning"] = "매출이 줄어든 기간에 매출채권 잔액이 늘어 회수 속도와 장기 채권 비중을 함께 검토할 필요가 있습니다."
+    if "현금흐름" in by_title and capex is not None and "영업활동현금흐름" in current:
+        operating, financing = current["영업활동현금흐름"], current.get("재무활동현금흐름")
+        if operating < 0 and financing is not None and financing > 0:
+            by_title["현금흐름"]["meaning"] = "영업에서 현금이 유출되고 자산 취득에 지출이 발생한 가운데 재무활동에서 현금이 순유입됐습니다. 순유입의 구성은 차입·상환과 주주환원 내역으로 확인합니다."
+        elif operating > 0 and operating >= capex:
+            by_title["현금흐름"]["meaning"] = "당기 영업현금으로 확인된 자산 취득 지출을 충당했습니다. 전체 투자 현금흐름에는 자산 취득 외의 거래도 반영됩니다."
+    return result
 
 
 def commentary(periods, rules, financial_evidence=(), guide=None):
@@ -141,12 +189,7 @@ def commentary(periods, rules, financial_evidence=(), guide=None):
                 meaning = "매출 감소 폭이 축소됐습니다." if rounded>0 else "전년보다 매출이 줄었습니다."
         notes.append(dict(title=title,key=key,observation=observation,meaning=meaning,question=question))
 
-    statements = [comparison_basis] if comparison_basis else []
-    for label,keys in [("재무상태",("자산총계","부채총계","자본총계")),("손익",("매출액","영업이익","당기순이익")),("현금흐름",("영업활동현금흐름","투자활동현금흐름","재무활동현금흐름"))]:
-        changes = [(k,current[k]-prior[k]) for k in keys if k in current and k in prior]
-        if changes:
-            k,diff = max(changes,key=lambda pair: abs(pair[1]))
-            statements.append(f"{label} · 비교 항목 중 절대 증감액이 가장 큰 계정은 {k}입니다. {prior_year}년 {money(prior[k])}에서 {year}년 {money(current[k])}으로 바뀌었습니다.")
+    statements = statement_review(current, prior, year, prior_year)
     cash,net = current.get("영업활동현금흐름"),current.get("당기순이익")
     risk = "영업현금흐름과 순이익 중 비교에 필요한 계정이 누락되어 이익의 현금 전환을 판단하기 어렵습니다."
     follow = "현금흐름표의 운전자본 조정과 비현금 손익을 대조하세요."
@@ -258,6 +301,12 @@ def commentary(periods, rules, financial_evidence=(), guide=None):
         prior_working = prior["유동자산"]-prior["유동부채"]
         notes[3]["meaning"] += f" 유동자산과 유동부채의 차액은 {money(prior_working)}에서 {money(net_working)}으로 변했습니다."
     segment, cash_explanation = analyze_notes(financial_evidence)
+    segment_current = {}
+    for row in financial_evidence:
+        if row["topic"] == "부문" and row["period"] == "당기":
+            segment_current.setdefault((row["name"], row["metric"]), []).append(row["value"])
+    segment_current = [(name, metric, amounts[0]) for (name, metric), amounts in segment_current.items()
+                       if len(set(amounts)) == 1]
     if segment:
         notes[0]["meaning"] = segment["text"]
     if profit_analysis:
@@ -266,7 +315,7 @@ def commentary(periods, rules, financial_evidence=(), guide=None):
         notes[3]["question"] = cash_explanation["text"]
     if guide:
         notes[0]["question"] = guide[3]
-    return dict(notes=notes,statements=statements,risk=risk,follow=follow,funding=funding,
+    return dict(notes=notes,statements=statements,comparison_basis=comparison_basis,risk=risk,follow=follow,funding=funding,
                 priority=priority,summary=summary,triggered=triggered,cash_check=cash_check,
-                profit_analysis=profit_analysis,segment=segment,cash_explanation=cash_explanation,
+                profit_analysis=profit_analysis,segment=segment,segment_current=segment_current,cash_explanation=cash_explanation,
                 comparison=prior)

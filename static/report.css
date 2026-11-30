@@ -230,6 +230,7 @@ ul.detail-content { padding-inline-start: 22px; }
 .reading-lead { color: var(--navy); font-weight: 700; }
 .figures { color: var(--navy); }
 footer { padding-top: 22px; scroll-margin-top: 18px; }
+#sources { overflow-wrap: anywhere; }
 @media (max-width: 930px) {
     .report-layout { grid-template-columns: minmax(0,1fr); gap: 10px; }
     .report-sidebar { position: static; max-height: none; border: 1px solid var(--line); border-radius: 7px; background: var(--paper); }
@@ -253,13 +254,13 @@ footer { padding-top: 22px; scroll-margin-top: 18px; }
 }
 @page { size: A4; margin: 12mm 13mm 13mm; }
 @media print {
-    body, .report-sheet { background: white; margin: 0; width: auto; font-size: 10pt; line-height: 1.55; }
+    body, .report-sheet { background: white; margin: 0; width: auto; font-size: 9.5pt; line-height: 1.5; }
     .report-toolbar, .report-sidebar, .report-loading { display: none; }
     .report-layout { display: block; margin-top: 0; }
     .report-body { padding: 0; border: 0; border-radius: 0; }
     .report-header { padding: 0 0 9px; border-bottom: 2px solid var(--navy); flex-direction: row; align-items: end; }
     .report-header h1 { font-size: 24pt; }
-    .report-body section { padding: 12px 0; }
+    .report-body section { padding: 9px 0; }
     h2 { margin-bottom: 7px; font-size: 14pt; }
     h3 { font-size: 11pt; }
     h2, h3, h4, summary { break-after: avoid; }
@@ -270,13 +271,16 @@ footer { padding-top: 22px; scroll-margin-top: 18px; }
     .plots, .cash { grid-template-columns: repeat(2,minmax(0,1fr)); }
     .ratio-charts { grid-template-columns: repeat(2,minmax(0,1fr)); }
     .company-facts { grid-template-columns: repeat(3,minmax(0,1fr)); }
-    .chart, .kpi-grid, .overview-point, tr { break-inside: avoid; }
+    .chart, .kpi-grid, .overview-point, .reading-heading, .plots, .cash, tr { break-inside: avoid; }
+    .company-facts { break-inside: avoid; }
+    #sources { break-before: page; }
     .ratio-group { break-after: avoid; }
     .table-scroll { overflow: visible; }
     table { min-width: 0; }
     thead { display: table-header-group; }
     th, td { font-size: 9pt; padding: 3px 6px; }
     .note, .review, .sources, .print-evidence, footer { font-size: 9pt; }
+    #sources .print-evidence, #sources p, #sources li { font-size: 8.75pt; line-height: 1.42; }
     .print-evidence::details-content { content-visibility: visible; }
     .print-evidence summary { list-style: none; }
     .report-sheet { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
