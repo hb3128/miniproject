@@ -33,6 +33,15 @@ class FinancialReviewTests(unittest.TestCase):
         result = validate(json.dumps(rows), self.facts, partial=True)
         self.assertEqual([note["title"] for note in result], list(AREAS[1:]))
 
+    def test_cited_year_is_allowed_but_unverified_number_is_rejected(self):
+        row = self.rows["성장성"]
+        row["text"] = "2025년 영업이익률은 {E1}입니다."
+        self.assertIn("2025년 영업이익률은 7.5%", validate(json.dumps(self.rows), self.facts)[0]["observation"])
+        for text in ("2024년 영업이익률은 {E1}입니다.", "2025년 영업이익률은 8.2%입니다."):
+            row["text"] = text
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                validate(json.dumps(self.rows), self.facts)
+
     @patch("src.ai_analysis.load_dotenv")
     @patch.dict(os.environ,{"OPENAI_API_KEY":"","REPORT_AI_REVIEW":"1"})
     def test_missing_key(self, _):

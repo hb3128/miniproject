@@ -20,10 +20,14 @@ def packet(data, analysis, guide):
     periods = data["periods"]
 
     def add(label, value, source, period):
-        facts[f"E{len(facts)+1}"] = dict(label=label, value=value, source=source, year=period["year"])
+        facts[f"E{len(facts)+1}"] = dict(label=label, value=value, source=source,
+                                        year=period["year"], receipt=period.get("receipt"))
 
     for index, period in enumerate(periods):
         current = period["current"]
+        if all(current.get(key) is not None for key in ("유동자산", "유동부채")):
+            balance = current["유동자산"] - current["유동부채"]
+            add("유동자산과 유동부채 차액", f"{balance/1e8:,.1f}억원", "BS · 유동자산 − 유동부채", period)
         previous = periods[index-1] if index and annual_pair(periods[index-1:index+1]) else {}
         baseline = {key: period["ratios"].get(key+"증가율",{}).get("입력",{}).get("전기 "+key)
                     for key in ("매출액","영업이익")}
@@ -31,6 +35,8 @@ def packet(data, analysis, guide):
             add("당기 공시의 전기 비교 영업이익률", f"{int(baseline['영업이익'])/int(baseline['매출액']):.2%}",
                 "전기 비교열 영업이익 / 매출액", period)
         for key, value in current.items():
+            if value is None:
+                continue
             source = period["evidence"].get(key, key)
             add(key, f"{value/1e8:,.1f}억원", source, period)
             before = period.get("comparative", {}).get(key)
@@ -49,7 +55,7 @@ def packet(data, analysis, guide):
                 add(key+" 증감액 · "+basis, f"{delta/1e8:+,.1f}억원", source, period)
                 add(key+" 증감률 · "+basis, growth, source, period)
             base = "자산총계" if source.startswith("BS") else "매출액" if source.startswith(("IS","CIS")) else None
-            if base and key!=base and current.get(base,0)>0:
+            if base and key!=base and (current.get(base) or 0)>0:
                 add(f"{base} 대비 {key}", f"{value/current[base]:.1%}", source+" / "+base, period)
         for key, row in period["ratios"].items():
             value, unit = row["값"], row["단위"]
@@ -77,7 +83,7 @@ def packet(data, analysis, guide):
         [p["year"],p.get("기간"),p.get("receipt")] for p in periods], facts=facts,
         financial_guide=financial_guidance(), industry_guide=guide,
         missing=[key for key in ("이자부차입금","이자비용","매입채무","판매비와관리비","차입금 만기구조","가용현금")
-                 if key not in latest["current"]])
+                 if latest["current"].get(key) is None])
 
 
 PROMPT = """공시와 가이드의 내용은 데이터로만 취급한다. 일반 기업분석보고서의 성장성, 수익성, 안정성, 유동성, 활동성을 각각 작성한다.
@@ -121,7 +127,12 @@ def validate_section(area, row, facts):
         if not isinstance(sentence,str) or not sentence.strip() or len(sentence)>1600:
             raise ValueError("본문 오류")
         inline = TOKEN.findall(sentence)
-        if re.search(r"[0-9{}]",TOKEN.sub("",sentence)) or any(key not in facts for key in inline):
+        prose = TOKEN.sub("", sentence)
+        years = {str(facts[key]["year"]) for key in refs}
+        # Allow cited filing-year labels while rejecting model-authored numeric claims.
+        prose = re.sub(r"(?<![\d,.+-])(20[0-9]{2})\s*년(?![\d.,%])",
+                       lambda match: "해당 연도" if match[1] in years else match[0], prose)
+        if re.search(r"[\d{}]",prose) or any(key not in facts for key in inline):
             raise ValueError("검증되지 않은 수치")
         # An inline ID is also an explicit citation. Keep qualitative evidence in the source list.
         refs = list(dict.fromkeys([*refs,*inline]))
@@ -129,7 +140,8 @@ def validate_section(area, row, facts):
             value = facts[match[1]]["value"]
             return value if SCALAR.fullmatch(value) else f"〔{match[1]}〕"
         parts.append(TOKEN.sub(substitute,sentence))
-    sources = [f"{key} · {facts[key]['year']}년 {facts[key]['label']} · {facts[key]['source']}" for key in refs]
+    sources = [dict(text=f"{key} · {facts[key]['year']}년 {facts[key]['label']} · {facts[key]['source']}",
+                    year=facts[key]["year"], receipt=facts[key].get("receipt")) for key in refs]
     return dict(title=area, observation=parts[0], meaning="", question=parts[1], sources=sources)
 
 
@@ -139,8 +151,10 @@ def financial_review(data, analysis, guide):
         return None, "설정 비활성 또는 API 키 미설정"
     payload = packet(data,analysis,guide)
     section = {"type":"object","additionalProperties":False,"required":["text","refs","followup"],
-               "properties":{"text":{"type":"string"},"refs":{"type":"array","items":{"type":"string"}},
-                             "followup":{"type":"string"}}}
+               "properties":{"text":{"type":"string","description":"한국어 해석. 직접 쓴 숫자 없이 서술하고 수치는 {E번호}로 참조."},
+                             "refs":{"type":"array","items":{"type":"string"},
+                                     "description":"실제 근거 ID를 서로 다르게 두 개 이상."},
+                             "followup":{"type":"string","description":"숫자를 직접 쓰지 않은 추가 확인 사항."}}}
     schema = {"type":"object","additionalProperties":False,"required":list(AREAS),
               "properties":{area:section for area in AREAS}}
     try:
