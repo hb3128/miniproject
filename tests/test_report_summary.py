@@ -4,12 +4,30 @@ from unittest.mock import patch
 
 from bs4 import BeautifulSoup
 
+from src.commentary import FULL_CASH_REVIEW, commentary
 from src.disclosures import display_excerpt
 from src.report import ROOT, chart, render, report_text, rule_based_ratio
 from src.report_summary import report_summary
 
 
 class ReportSummaryTests(unittest.TestCase):
+    def test_liquidity_analysis_keeps_observed_cash_adjustments_in_the_body(self):
+        data = json.loads((ROOT / "data/kakao.json").read_text(encoding="utf8"))
+        cash_evidence = [
+            {"topic": "영업현금", "name": "감가상각비", "period": period,
+             "value": value, "location": location}
+            for period, value, location in (("당기", 200_000_000, "당기 주석표"),
+                                            ("전기", 100_000_000, "전기 주석표"))
+        ]
+        result = commentary(data["periods"], {}, cash_evidence)
+        liquidity = next(note for note in result["notes"] if note["title"] == "유동성")
+        self.assertIn("감가상각비(+1.0억 원)", liquidity["meaning"])
+        self.assertIn("주석상 조정액의 변동", liquidity["meaning"])
+        self.assertIn("단기 만기 일정", liquidity["question"])
+        self.assertNotIn(FULL_CASH_REVIEW, liquidity["meaning"])
+        self.assertIn(FULL_CASH_REVIEW, result["cash_explanation"]["text"])
+        self.assertEqual(result["cash_explanation"]["locations"], ["당기 주석표", "전기 주석표"])
+
     def test_display_excerpt_uses_complete_original_sentences_and_preserves_source_number(self):
         first = "나. 수주 및 판매전략 1) 증가율은 4.3%입니다(비교 기준: 2025. 12.)."
         second = "다음 공시의 사업 진행 상황을 설명합니다."

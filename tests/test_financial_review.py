@@ -8,7 +8,7 @@ from unittest.mock import patch
 from openai import OpenAIError
 
 from src.ai_analysis import AREAS, financial_review, validate
-from src.report_sections import checked_result, report_sections
+from src.report_sections import checked_result, fallback_opinion, report_sections
 from src.web import sample
 
 
@@ -116,6 +116,51 @@ class FinancialReviewTests(unittest.TestCase):
         row["text"] = "확인되지 않은 시장점유율 92%입니다."
         raw = json.dumps({"opinion": [row]})
         self.assertFalse(checked_result(raw, passages, {}, {url: "산업 동향"}, cutoff, verified_sources=[source]))
+
+    def test_opinion_requires_inline_financial_evidence_and_returns_matching_sources(self):
+        cutoff = date(2026, 12, 1)
+        passages = {"D1": {"title": "사업의 내용", "text": "주력 사업과 주요 고객 공시"}}
+        facts = {"F1": {"label": "영업이익"}, "F2": {"label": "영업활동현금흐름"}}
+        values = {"F1": "8억 원", "F2": "-2억 원"}
+        row = {"text": "영업이익이 {F1}이다.", "refs": ["D1", "F1", "F2"], "web_urls": []}
+        sources = []
+        result = checked_result(json.dumps({"opinion": [row]}), passages, values, {}, cutoff,
+                                opinion_facts=facts, opinion_sources=sources)
+        self.assertFalse(result)
+        row["text"] = "영업이익은 {F1}이나 영업현금흐름은 {F2}이다."
+        result = checked_result(json.dumps({"opinion": [row]}), passages, values, {}, cutoff,
+                                opinion_facts=facts, opinion_sources=sources)
+        self.assertIn("-2억 원", result["opinion"][0][0][0])
+        self.assertEqual(sources, list(facts.values()))
+        facts["F3"] = {"label": "PF 보증 주석", "current_pf": True}
+        values["F3"] = "3억 원"
+        result = checked_result(json.dumps({"opinion": [row]}), passages, values, {}, cutoff,
+                                opinion_facts=facts)
+        self.assertFalse(result)
+        row["text"] += " PF 보증액 {F3}은 실제 지급액과 구분한다."
+        row["refs"].append("F3")
+        result = checked_result(json.dumps({"opinion": [row]}), passages, values, {}, cutoff,
+                                opinion_facts=facts)
+        self.assertTrue(result["opinion"])
+
+    def test_fallback_opinion_leads_with_cash_gap_and_distinguishes_pf_guarantees(self):
+        periods = [
+            {"year": year, "receipt": str(year), "기간": f"{year}-01-01 ~ {year}-12-31",
+             "current": {"영업이익": profit, "영업활동현금흐름": cash, "매출채권": debt, "이자부차입금": debt},
+             "ratios": {"부채비율": {"값": ratio}, "잉여현금흐름": {"값": cash}}}
+            for year, profit, cash, debt, ratio in ((2024, -1e8, -2e8, 5e8, 180), (2025, 2e8, -3e8, 6e8, 175))
+        ]
+        data = {"company": {"stock_name": "검증기업"}, "periods": periods,
+                "financial_evidence": [{"name": "부동산 PF 보증금액", "period": "당기", "value": 7e8,
+                                        "topic": "우발부채", "location": "PF 보증 주석"}]}
+        rows, sources = fallback_opinion(data)
+        first, numbers, balance, outlook = rows[0][0][0].rstrip(".").split(". ")
+        self.assertIn("흑자로 전환됐으나 영업현금 유출", first)
+        self.assertIn("영업활동현금흐름 -2.0억 원 → -3.0억 원", numbers)
+        self.assertIn("부채비율은 180.0%에서 175.0%로 낮아졌지만", balance)
+        self.assertIn("실제 지급액과 구분", balance)
+        self.assertIn("공사대금 회수가 개선돼", outlook)
+        self.assertIn("PF 보증 주석", [source["label"] for source in sources])
 
     @patch("src.report_sections.OpenAI")
     def test_missing_filing_evidence_stays_a_disclosed_narrative_fallback(self, client):

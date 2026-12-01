@@ -3,6 +3,13 @@ from datetime import date
 from .analysis import CAPEX_ACCOUNTS, FCF, FCF_MARGIN
 
 
+REVIEW_DIRECTION = """확인된 사실·비교 수치·지표 관계와 재무적 의미를 먼저 설명한다.
+결론에 영향을 주는 근거가 부족할 때만, 어떤 공시 자료나 지표를 어떤 기준으로 대조하면 무엇을 판단할 수 있는지 제시한다.
+자료 부족을 나열하거나 이미 가능한 판단을 추가 확인으로 대신하지 않는다. 같은 한계는 가장 관련 있는 문단에서 한 번만 다룬다.
+아직 확인하지 않은 자료의 수치·방향이나 인과관계를 단정하지 않는다."""
+FULL_CASH_REVIEW = "영업활동현금흐름 전체의 변화를 설명할 때는 나머지 조정과 실제 이자·법인세 지급도 함께 봅니다."
+
+
 def annual_pair(periods):
     if len(periods) < 2:
         return False
@@ -62,7 +69,7 @@ def analyze_notes(evidence):
         if negative:
             parts.append(f"{describe([negative])}은 반대 방향으로 작용했습니다." if positive
                          else f"{describe([negative])}의 전년 대비 차감 효과가 가장 컸습니다.")
-        parts.append("이 금액은 주석상 조정액의 변동입니다. 영업활동현금흐름 전체의 변화를 설명할 때는 나머지 조정과 실제 이자·법인세 지급도 함께 봅니다.")
+        parts.extend(("이 금액은 주석상 조정액의 변동입니다.", FULL_CASH_REVIEW))
         cash = dict(text=" ".join(parts), locations=locations(selected),
                     adjustment_names=[row[1] for row in selected])
     return segment, cash
@@ -108,7 +115,10 @@ def statement_review(current, prior, year, prior_year):
     by_title = {item["title"]: item for item in result}
     if ("재무상태" in by_title and all(key in current and key in prior for key in ("매출채권", "매출액"))
             and current["매출채권"] > prior["매출채권"] and current["매출액"] < prior["매출액"]):
-        by_title["재무상태"]["meaning"] = "매출이 줄어든 기간에 매출채권 잔액이 늘어 회수 속도와 장기 채권 비중을 함께 검토할 필요가 있습니다."
+        by_title["재무상태"]["meaning"] = (
+            "매출이 줄어든 기간에도 결산일 매출채권 잔액은 늘었습니다. "
+            "장기 채권 증가와 실제 수금 지연을 구분하려면 채권 연령표와 결산 후 회수 내역을 대조하는 것이 좋습니다."
+        )
     if "현금흐름" in by_title and capex is not None and "영업활동현금흐름" in current:
         operating, financing = current["영업활동현금흐름"], current.get("재무활동현금흐름")
         if operating < 0 and financing is not None and financing > 0:
@@ -161,11 +171,11 @@ def commentary(periods, rules, financial_evidence=(), guide=None):
         return delta is not None and delta * direction > 0
 
     categories = [
-        ("성장성","매출액증가율","매출 확대 속도가 빨라졌습니다.","매출 성장률이 낮아졌습니다.","사업부문별 매출을 비교해 외형 변화를 주도한 부문을 확인하세요."),
-        ("수익성","매출액영업이익률","매출 1원당 남기는 영업손익이 늘었습니다.","매출 1원당 남기는 영업손익이 줄었습니다.","매출원가와 판매관리비의 매출 대비 비중을 확인하세요."),
-        ("안정성","부채비율","자본 대비 부채 부담이 커졌습니다.","자본 대비 부채 부담이 줄었습니다.","차입금 주석에서 이자부채 규모와 만기 집중 여부를 확인하세요."),
+        ("성장성","매출액증가율","매출 확대 속도가 빨라졌습니다.","매출 성장률이 낮아졌습니다.","외형 변화를 주도한 부문을 구분하려면 영업부문 주석의 전년 비교열에서 부문별 매출 증감액과 연결 조정을 대조합니다."),
+        ("수익성","매출액영업이익률","매출 1원당 남기는 영업손익이 늘었습니다.","매출 1원당 남기는 영업손익이 줄었습니다.","마진 변동이 원가와 판관비 중 어디에서 비롯됐는지 보려면 손익계산서의 매출 대비 비용 비중과 비용 주석의 구성 항목을 대조합니다."),
+        ("안정성","부채비율","자본 대비 부채 부담이 커졌습니다.","자본 대비 부채 부담이 줄었습니다.","전체 부채 비율의 변화가 차입 부담으로 이어지는지 판단하려면 차입금 주석의 이자부부채와 만기 구성을 전년과 비교합니다."),
         ("유동성","유동비율","유동부채 대비 유동자산의 장부상 여유가 커졌습니다.","유동부채 대비 유동자산의 장부상 여유가 줄었습니다.","현금 사용 제한과 매출채권 회수 시점을 단기 만기 일정과 대조하세요."),
-        ("활동성","총자산회전율","평균 자산 1원당 매출이 늘었습니다.","평균 자산 1원당 매출이 줄었습니다.","설비 취득·처분 시점과 매출 인식 시점을 함께 확인하세요."),
+        ("활동성","총자산회전율","평균 자산 1원당 매출이 늘었습니다.","평균 자산 1원당 매출이 줄었습니다.","회전율 변동을 자산 투입과 매출 인식 영향으로 나누려면 유형자산 주석의 취득·처분 시점과 같은 기간 매출을 대조합니다."),
     ]
     notes = []
     for title,key,up,down,question in categories:
@@ -191,7 +201,7 @@ def commentary(periods, rules, financial_evidence=(), guide=None):
 
     statements = statement_review(current, prior, year, prior_year)
     cash,net = current.get("영업활동현금흐름"),current.get("당기순이익")
-    risk = "영업현금흐름과 순이익 중 비교에 필요한 계정이 누락되어 이익의 현금 전환을 판단하기 어렵습니다."
+    risk = "이익의 현금 전환을 평가할 때는 같은 기간의 손익계산서상 순이익과 현금흐름표상 영업활동현금흐름을 먼저 확보해 대조합니다."
     follow = "현금흐름표의 운전자본 조정과 비현금 손익을 대조하세요."
     if cash is not None and net is not None:
         gap = cash-net
@@ -261,7 +271,7 @@ def commentary(periods, rules, financial_evidence=(), guide=None):
             triggered.append((title, f"{prior_year}년 대비 {year}년 · " + " · ".join(changes), *rules[rule_key]))
 
     cash_inputs = ("기초현금", "영업활동현금흐름", "투자활동현금흐름", "재무활동현금흐름", "현금 환율변동효과")
-    cash_check = "현금 변동 조정 내역을 확인할 수 있는 계정이 부족합니다."
+    cash_check = "기초·기말 현금의 차이를 검증하려면 현금흐름표에서 세 활동의 현금흐름과 환율변동효과를 같은 기준으로 합산해 대조합니다."
     if all(key in current for key in (*cash_inputs, "기말현금")):
         difference = current["기말현금"] - sum(current[key] for key in cash_inputs)
         cash_check = ("기초현금과 세 활동의 현금흐름, 환율변동효과의 합이 기말현금과 일치합니다."
@@ -306,7 +316,8 @@ def commentary(periods, rules, financial_evidence=(), guide=None):
     if profit_analysis:
         notes[1]["meaning"] = profit_analysis
     if cash_explanation:
-        notes[3]["question"] = cash_explanation["text"]
+        finding = cash_explanation["text"].removesuffix(" " + FULL_CASH_REVIEW)
+        notes[3]["meaning"] = " ".join(filter(None, (notes[3]["meaning"], finding)))
     if guide:
         notes[0]["question"] = guide[3]
     return dict(notes=notes,statements=statements,comparison_basis=comparison_basis,risk=risk,follow=follow,funding=funding,

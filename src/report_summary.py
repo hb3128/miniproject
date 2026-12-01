@@ -34,7 +34,7 @@ def report_summary(latest, analysis, guide):
         if profit_change > 0 > cash_change:
             relationships.append(
                 f"영업이익은 {money(profit_change)} 늘었지만 영업현금은 {money(-cash_change)} 줄었습니다. "
-                "이익 개선과 현금 회수의 흐름이 엇갈려 운전자본 조정과 이자·법인세 지급을 함께 검토해야 합니다."
+                "이익 개선과 영업현금의 방향이 엇갈렸습니다. 차이가 운전자본 변동과 이자·법인세 지급에서 각각 얼마나 발생했는지는 현금흐름 조정 주석과 실제 지급액을 대조해 살펴볼 수 있습니다."
             )
         elif profit_change > 0 and 0 < cash_change < profit_change:
             relationships.append(
@@ -52,7 +52,7 @@ def report_summary(latest, analysis, guide):
                 "당기 이익과 현금의 방향은 일치하며, 수금·지급 시점에 따른 영향은 현금흐름 조정 내역에서 확인합니다."
             )
 
-    cash_judgment = "현금창출과 자산 취득 부담을 함께 평가할 자료가 부족합니다."
+    cash_judgment = "투자 후 현금 여력을 평가하려면 같은 기간의 영업현금흐름과 유형·무형자산 취득 현금지출을 대조합니다."
     if fcf is not None and cash is not None and all(current.get(key) is not None for key in CAPEX_ACCOUNTS):
         capex = sum(abs(current[key]) for key in CAPEX_ACCOUNTS)
         if cash > 0 and fcf > 0:
@@ -66,7 +66,7 @@ def report_summary(latest, analysis, guide):
             cash_judgment = "당기 영업현금과 확인된 자산 취득 지출이 같아, 자산 취득 후 남는 영업 재원은 없었습니다."
         elif fcf < 0:
             burden.append(f"영업현금에서 자산 취득 지출을 차감한 잔액이 {money(fcf)}입니다.")
-            cash_judgment = "영업 및 자산 취득에서 발생한 현금 부족분을 어떤 자금으로 충당했는지 확인해야 투자 부담을 평가할 수 있습니다."
+            cash_judgment = "영업과 자산 취득에서 현금이 부족했습니다. 투자 부담이 내부 현금과 외부 조달 중 어디에 반영됐는지는 기초·기말 현금과 재무활동현금흐름의 차입·상환 내역을 대조합니다."
         if all(prior.get(key) is not None for key in CAPEX_ACCOUNTS):
             extra_capex = capex - sum(abs(prior[key]) for key in CAPEX_ACCOUNTS)
             if extra_capex > 0:
@@ -89,7 +89,7 @@ def report_summary(latest, analysis, guide):
 
     stability = "공시된 부채와 자본의 규모를 바탕으로 재무구조를 검토할 수 있습니다."
     if debt_ratio is None:
-        stability = "부채비율을 확인할 수 없어 자본 완충력을 판단하기 어렵습니다."
+        stability = "부채비율을 확인할 수 없어 자본 완충력 판단을 유보합니다. 같은 결산일의 부채총계와 자본총계를 확보해 자본 대비 부채 부담을 비교합니다."
     elif debt_change is not None and equity_change is not None:
         old_debt, old_equity = prior["부채총계"], prior["자본총계"]
         old_debt_ratio = old_debt/old_equity*100 if old_equity > 0 else None
@@ -113,14 +113,15 @@ def report_summary(latest, analysis, guide):
     missing = [key for key in ("이자부차입금", "이자비용", "차입금 만기구조", "가용현금")
                if current.get(key) is None]
     if missing:
-        limits.append(f"{', '.join(missing)} 자료가 부족해 실제 원리금 상환 여력 판단에 한계가 있습니다.")
+        limits.append(f"실제 원리금 상환 여력은 {', '.join(missing)} 확인 후 평가할 수 있습니다. 차입금 주석의 만기별 원리금과 사용 제한을 반영한 가용현금을 대조합니다.")
     if segment and segment.get("metric") in ("순매출액", "수익(매출액)", "부문 매출"):
-        limits.append("부문별 순매출 변동은 확인했으며, 부문별 영업이익 기여도는 추가 자료가 필요합니다.")
+        limits.append("부문별 순매출 변동은 확인했습니다. 전사 영업손익에 대한 부문별 기여도는 영업부문 주석의 영업손익과 연결 조정 내역을 대조해 평가합니다.")
     if not prior:
-        limits.append("비교 가능한 전기 수치가 부족해 실적과 재무구조의 변화 방향을 확인하기 어렵습니다.")
+        limits.append("비교 가능한 전기 수치가 부족합니다. 전년 추세는 같은 기간·연결 범위의 비교열을 확보한 후 판단합니다.")
 
     if profit_change is None:
-        performance = "비교 가능한 실적이 부족하므로 수익성 추세를 판단하기 어렵습니다."
+        performance = ("수익성 추세를 평가하려면 같은 결산 기간의 영업손익을 대조합니다." if profit is None else
+                       f"당기 영업손익은 {money(profit)}입니다. 수익성 추세는 같은 결산 기간의 전기 영업손익과 대조합니다.")
     elif profit_change > 0:
         performance = "당기 본업 실적은 전기보다 개선됐습니다. 사업별 손익과 비용 변화를 확인해야 개선세의 지속성을 판단할 수 있습니다."
         if segment and segment.get("leading_increase") and segment["metric"] in ("영업이익(손실)", "영업손익"):
