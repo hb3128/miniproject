@@ -109,6 +109,37 @@ def filing_xml(receipt):
         return archive.read(receipt + ".xml").decode("utf8")
 
 
+def display_excerpt(title, text, limit=300):
+    """Keep an original sentence boundary for the report's display-only extract."""
+    brackets = []
+    closing = {"(": ")", "[": "]", "{": "}", "（": "）", "【": "】"}
+    end = 0
+    for match in re.finditer(r"""[()\[\]{}（）【】]|[.!?。！？]+[”’"'」』]*""", text):
+        token = match.group()
+        if token in closing:
+            brackets.append(closing[token])
+        elif token in closing.values():
+            if brackets and token == brackets[-1]:
+                brackets.pop()
+        elif not brackets:
+            if token.startswith("."):
+                before, after = text[:match.start()], text[match.end():]
+                ordinal = after.strip() and re.search(r"(?:^|\s)(?:\d+|[가-힣])$", before)
+                decimal_or_identifier = re.search(r"[A-Za-z0-9]$", before) and re.match(r"[A-Za-z0-9,;]", after)
+                if token.startswith("..") or ordinal or decimal_or_identifier:
+                    continue
+            if match.end() > limit and end:
+                break
+            end = match.end()
+            if end >= limit:
+                break
+    if not end:
+        return None
+    number = re.match(r"^(\d+|[IVXLCDM]+|[가-힣])[.)]\s*", title)
+    return dict(title=title[number.end():] if number else title,
+                original_number=number[1] if number else "", text=text[:end].strip())
+
+
 @lru_cache(maxsize=32)
 def filing(receipt):
     start = end = None
@@ -119,8 +150,11 @@ def filing(receipt):
         if all(dates):
             start, end = (date.fromisoformat(tag["aunitvalue"]) for tag in dates)
         overview = ""
+        overview_display = None
         evidence = []
+        display_evidence = []
         pf_evidence = None
+        pf_display = None
         for title in doc.find_all("title"):
             heading = title.get_text(" ",strip=True)
             compact = "".join(heading.split())
@@ -137,6 +171,7 @@ def filing(receipt):
                 sentence = " ".join(para.stripped_strings)
                 if pf_section and not pf_evidence and re.search(r"\bPF\b|프로젝트\s*파이낸싱", sentence, re.I):
                     pf_evidence = dict(title=heading, text=sentence[:300] + ("…" if len(sentence) > 300 else ""))
+                    pf_display = display_excerpt(heading, sentence)
                 if len(sentence) < 50 or re.match(r"^(?:참고|주석|주\s*\d|※|\(주\d)", sentence):
                     continue
                 keywords = ("매출", "사업", "가격", "경쟁", "수요", "고객", "최대주주")
@@ -147,14 +182,18 @@ def filing(receipt):
                 excerpt = sentence[:300] + ("…" if len(sentence)>300 else "")
                 if overview_section and not overview:
                     overview = excerpt
+                    overview_display = display_excerpt(heading, sentence)
                 elif not overview_section and len(evidence)<8:
                     evidence.append(dict(title=heading,text=excerpt))
+                    display_evidence.append(display_excerpt(heading, sentence))
         if pf_evidence:
             evidence.append(pf_evidence)
-        return start, end, overview, evidence, financial_notes(doc), note_sources(doc)
+            display_evidence.append(pf_display)
+        excerpts = display_evidence if evidence else [overview_display]
+        return start, end, overview, evidence, financial_notes(doc), note_sources(doc), list(filter(None, excerpts))
     except (ValueError, KeyError, zipfile.BadZipFile):
         pass
-    return start, end, "", [], {}, None
+    return start, end, "", [], {}, None, []
 
 
 def collect_periods(code, cutoff, industry, worker):
@@ -184,7 +223,7 @@ def collect_periods(code, cutoff, industry, worker):
             pending = period.pop("pending")
             year, receipt = period["year"], period["receipt"]
             current, previous, evidence = accounts(rows)
-            start, end, _, _, _, notes_data = pending.result()
+            start, end, _, _, _, notes_data, _ = pending.result()
             source_issues, opening_issues = {}, {}
             if scope == "CFS":
                 for key in SOURCE_KEYS:
@@ -239,8 +278,8 @@ def report(code, cutoff):
                     r.update(값=None,사유="사업기간 확인 필요")
         p["기간"] = f"{start} ~ {end}" if days else "기간 확인 필요"
     latest = periods[0]["receipt"]
-    _, _, excerpt, business_evidence, notes, _ = filing(latest)
+    _, _, excerpt, business_evidence, notes, _, display_excerpts = filing(latest)
     scope_name = "연결" if scope=="CFS" else "별도"
     return dict(company=company,scope=scope_name,cutoff=cutoff.isoformat(),
-                periods=periods[:3][::-1],excerpt=excerpt,business_evidence=business_evidence,
+                periods=periods[:3][::-1],excerpt=excerpt,business_evidence=business_evidence,display_excerpts=display_excerpts,
                 financial_evidence=notes.get(scope_name, []))

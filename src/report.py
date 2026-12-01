@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 import re
 from .analysis import FCF, FCF_MARGIN, calculate
 from .commentary import annual_pair, commentary
+from .disclosures import display_excerpt
 from .ai_analysis import financial_review, input_sources
 from .guidelines import industry_group, report_guidance
 from .report_summary import report_summary
@@ -295,7 +296,12 @@ def render(data, live_report=False, *, embedded=False, download_url=None):
         key for keys in STATEMENT_GROUPS.values() for key in keys
         if any(period["current"].get(key) is not None for period in periods)
     }
+    filing_excerpts = data.get("display_excerpts")
+    if filing_excerpts is None:
+        original = data.get("business_evidence") or [{"title": "회사의 개요", "text": data.get("excerpt", "")}]
+        filing_excerpts = [item for row in original if (item := display_excerpt(row["title"], row["text"]))]
     return env.get_template("report.html").render(**data, live_report=live_report, embedded=embedded,
+              filing_excerpts=filing_excerpts,
               download_url=download_url, latest=latest, charts=charts, fmt=fmt,
               incomplete_ratios=live_report and len(ai_notes or ()) < len(analysis["notes"]),
               analysis=analysis,review=review,section_analysis=section_analysis,guide=guide,fcf_keys=[FCF, FCF_MARGIN],

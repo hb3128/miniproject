@@ -4,11 +4,37 @@ from unittest.mock import patch
 
 from bs4 import BeautifulSoup
 
+from src.disclosures import display_excerpt
 from src.report import ROOT, chart, render, report_text, rule_based_ratio
 from src.report_summary import report_summary
 
 
 class ReportSummaryTests(unittest.TestCase):
+    def test_display_excerpt_uses_complete_original_sentences_and_preserves_source_number(self):
+        first = "나. 수주 및 판매전략 1) 증가율은 4.3%입니다(비교 기준: 2025. 12.)."
+        second = "다음 공시의 사업 진행 상황을 설명합니다."
+        fragment = " 끝맺음이 없는 마지막 문구"
+        text = f"{first} {second}{fragment}"
+        self.assertEqual(display_excerpt("4. 매출 및 수주상황", text, limit=18),
+                         {"title": "매출 및 수주상황", "original_number": "4", "text": first})
+        self.assertEqual(display_excerpt("4. 매출 및 수주상황", text, limit=len(text))["text"],
+                         f"{first} {second}")
+        self.assertIsNone(display_excerpt("1. 사업의 내용", "계약금액 4.3% 및 수주잔고"))
+
+    @patch("src.report.financial_review", return_value=(None, "테스트"))
+    def test_filing_excerpts_number_display_order_without_editing_analysis_evidence(self, review):
+        data = json.loads((ROOT / "data/kakao.json").read_text(encoding="utf8"))
+        data["display_excerpts"] = [
+            display_excerpt("4. 매출 및 수주상황", "본문의 원문 번호 1)와 금액 4.3%를 보존합니다."),
+            display_excerpt("2. 우발부채 등에 관한 사항", "공시 원문에 기재된 조건입니다."),
+        ]
+        page = BeautifulSoup(render(data), "html.parser")
+        headings = page.select("#industry details h4")
+        self.assertEqual([h.contents[0].strip() for h in headings],
+                         ["1. 매출 및 수주상황", "2. 우발부채 등에 관한 사항"])
+        self.assertEqual([h.small.get_text(strip=True) for h in headings], ["· 원문 4", "· 원문 2"])
+        self.assertEqual(review.call_args.args[0]["business_evidence"], data["business_evidence"])
+
     def test_rule_based_stability_links_opposite_directions_to_filing_sources(self):
         periods = [
             {"year": 2024, "receipt": "20250301000001", "기간": "2024-01-01 ~ 2024-12-31"},

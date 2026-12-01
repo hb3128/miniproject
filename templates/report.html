@@ -38,8 +38,7 @@
 {% else %}
 <p>산업 및 사업 분석 문단을 작성할 근거 또는 생성 결과를 확보하지 못했습니다.</p>
 {% endfor %}
-{% if business_evidence %}<details class="print-evidence"><summary>사업보고서 발췌 {{ business_evidence|length }}건</summary><div class="detail-content">{% for item in business_evidence %}<h4>{{ item.title }}</h4><p>{{ item.text }}</p>{% endfor %}</div></details>{% endif %}
-{% if excerpt and not business_evidence %}<details class="print-evidence"><summary>사업보고서 발췌</summary><div class="detail-content"><p>{{ excerpt }}</p></div></details>{% endif %}
+{% if filing_excerpts %}<details class="print-evidence"><summary>사업보고서 발췌 {{ filing_excerpts|length }}건</summary><div class="detail-content">{% for item in filing_excerpts %}<h4>{{ loop.index }}. {{ item.title }}{% if item.original_number %} <small>· 원문 {{ item.original_number }}</small>{% endif %}</h4><p>{{ item.text }}</p>{% endfor %}</div></details>{% endif %}
 {% if latest.receipt %}<a href="https://dart.fss.or.kr/dsaf001/main.do?rcpNo={{ latest.receipt }}">사업보고서 · 회사의 개요 및 사업의 내용 ↗</a>{% endif %}
 </section>
 {% macro table(keys,ratios=false,statements=false) %}<div class="table-scroll" tabindex="0" role="region" aria-label="{{ keys|first }} 등 연도별 비교표"><table><thead><tr><th scope="col">항목</th>{% for p in periods %}<th scope="col">{{ p.year }}</th>{% endfor %}</tr></thead><tbody>{% for k in keys if not statements or k in reported_statement_accounts %}<tr><th scope="row">{{ k }}{% if ratios %} ({{ latest.ratios[k].단위 }}){% endif %}</th>{% for p in periods %}<td>{{ fmt(value(p,k), latest.ratios[k].단위 if ratios else '억원') }}</td>{% endfor %}</tr>{% endfor %}</tbody></table></div>{% endmacro %}
