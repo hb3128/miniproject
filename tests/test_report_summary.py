@@ -4,11 +4,54 @@ from unittest.mock import patch
 
 from bs4 import BeautifulSoup
 
-from src.report import ROOT, chart, render, report_text
+from src.report import ROOT, chart, render, report_text, rule_based_ratio
 from src.report_summary import report_summary
 
 
 class ReportSummaryTests(unittest.TestCase):
+    def test_rule_based_stability_links_opposite_directions_to_filing_sources(self):
+        periods = [
+            {"year": 2024, "receipt": "20250301000001", "기간": "2024-01-01 ~ 2024-12-31"},
+            {"year": 2025, "receipt": "20260301000001", "기간": "2025-01-01 ~ 2025-12-31"},
+        ]
+        for period, debt, borrow in zip(periods, (180, 175), (12, 14)):
+            period["ratios"] = {
+                "부채비율": {"값": debt, "단위": "%", "산식": "부채 ÷ 자본"},
+                "차입금의존도": {"값": borrow, "단위": "%", "산식": "이자부차입금 ÷ 자산"},
+            }
+        result = rule_based_ratio(
+            {"title": "안정성", "key": "부채비율", "meaning": "자본 대비 전체 부채 부담이 줄었습니다."},
+            periods, "비교 문장 검증 실패",
+        )
+        self.assertIn("2024년 12.0%, 2025년 14.0%", result["meaning"])
+        self.assertIn("두 비율의 방향이 엇갈려", result["meaning"])
+        self.assertEqual({source["receipt"] for source in result["sources"]},
+                         {period["receipt"] for period in periods})
+    @patch("src.report.financial_review", return_value=(None, "테스트"))
+    def test_statement_rows_require_an_observed_amount_in_any_year(self, review):
+        data = json.loads((ROOT / "data/kakao.json").read_text(encoding="utf8"))
+        first, middle, latest = (period["current"] for period in data["periods"])
+        first["계약자산"] = None
+        middle["계약자산"] = None
+        latest.pop("계약자산", None)
+        for current in (first, middle, latest):
+            current["실제 이자지급액"] = None
+            current.pop("유형자산 취득 현금지출", None)
+        first["유형자산 취득 현금지출"] = 0
+
+        page = BeautifulSoup(render(data), "html.parser")
+        rows = {
+            row.th.get_text(strip=True): [cell.get_text(strip=True) for cell in row.select("td")]
+            for row in page.select("#statements tbody tr")
+        }
+        self.assertNotIn("계약자산", rows)
+        self.assertNotIn("실제 이자지급액", rows)
+        self.assertEqual(rows["유형자산 취득 현금지출"], ["0", "—", "—"])
+        reviewed = review.call_args.args[0]["periods"]
+        self.assertIsNone(reviewed[0]["current"]["계약자산"])
+        self.assertNotIn("계약자산", reviewed[2]["current"])
+        self.assertEqual(reviewed[0]["current"]["유형자산 취득 현금지출"], 0)
+
     @patch("src.report.financial_review", return_value=(None, "테스트"))
     def test_kakao_sections_keep_separate_roles_and_evidence(self, _):
         data = json.loads((ROOT / "data/kakao.json").read_text(encoding="utf8"))

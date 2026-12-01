@@ -1,5 +1,6 @@
 import json
 import os
+from datetime import date
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -7,6 +8,7 @@ from unittest.mock import patch
 from openai import OpenAIError
 
 from src.ai_analysis import AREAS, financial_review, validate
+from src.report_sections import checked_result, report_sections
 from src.web import sample
 
 
@@ -40,6 +42,17 @@ class FinancialReviewTests(unittest.TestCase):
         result = validate(json.dumps(rows), self.facts, partial=True)
         self.assertEqual([note["title"] for note in result], list(AREAS[1:]))
 
+    @patch.dict(os.environ, {"OPENAI_API_KEY": "test", "REPORT_AI_REVIEW": "1"})
+    @patch("src.ai_analysis.OpenAI")
+    def test_missing_numeric_evidence_does_not_invent_ratio_analysis(self, client):
+        facts = {"E1": dict(value="산출 불가", label="부채비율", year=2025, source="사업보고서")}
+        with patch("src.ai_analysis.packet", return_value={"facts": facts, "periods": [[2025]]}):
+            notes, errors = financial_review({}, {}, None)
+        self.assertEqual(notes, [])
+        self.assertEqual(set(errors), set(AREAS))
+        self.assertTrue(all("근거 부족" in reason for reason in errors.values()))
+        client.assert_not_called()
+
     def test_cited_year_is_allowed_but_unverified_number_is_rejected(self):
         row = self.rows["성장성"]
         row["text"] = "2025년 영업이익률은 {E1}입니다."
@@ -71,6 +84,47 @@ class FinancialReviewTests(unittest.TestCase):
         self.assertEqual(errors, {})
         self.assertEqual(create.call_count, 2)
         self.assertEqual(create.call_args.kwargs["response_format"]["json_schema"]["schema"]["required"], ["성장성"])
+
+    @patch.dict(os.environ, {"OPENAI_API_KEY": "test", "REPORT_AI_REVIEW": "1"})
+    @patch("src.ai_analysis.OpenAI")
+    def test_invalid_json_retries_all_and_reports_the_final_failure(self, constructor):
+        client = constructor.return_value.__enter__.return_value
+        client.with_options.return_value = client
+        create = client.chat.completions.create
+        create.side_effect = [
+            SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="{"))]),
+            SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=None))]),
+        ]
+        with patch("src.ai_analysis.packet", return_value={"facts": self.facts}):
+            notes, errors = financial_review({}, {}, None)
+        self.assertFalse(notes)
+        self.assertEqual(set(errors.values()), {"AI 응답 구조 오류"})
+        self.assertEqual(create.call_count, 2)
+        self.assertIn("JSON 파싱 실패", create.call_args.kwargs["messages"][0]["content"])
+
+    def test_opinion_uses_only_previously_verified_industry_sources(self):
+        cutoff = date(2026, 12, 1)
+        url = "https://example.org/industry"
+        source = {"url": url, "title": "산업 동향", "published": "2026-11-01"}
+        passages = {"D1": {"title": "사업의 내용", "text": "주력 사업과 주요 고객 공시"}}
+        row = {"text": "주력 사업의 현금창출 여력을 수주 추이와 대조해야 한다.",
+               "refs": ["D1"], "web_urls": [url]}
+        raw = json.dumps({"opinion": [row], "web_sources": []})
+        self.assertFalse(checked_result(raw, passages, {}, {url: "산업 동향"}, cutoff))
+        accepted = checked_result(raw, passages, {}, {url: "산업 동향"}, cutoff, verified_sources=[source])
+        self.assertEqual(accepted["opinion"][0][1], [source])
+        row["text"] = "확인되지 않은 시장점유율 92%입니다."
+        raw = json.dumps({"opinion": [row]})
+        self.assertFalse(checked_result(raw, passages, {}, {url: "산업 동향"}, cutoff, verified_sources=[source]))
+
+    @patch("src.report_sections.OpenAI")
+    def test_missing_filing_evidence_stays_a_disclosed_narrative_fallback(self, client):
+        data = {"periods": [{"receipt": "", "current": {}}]}
+        result = report_sections(data, {}, None, live_report=True)
+        self.assertTrue(result["_fallback"])
+        self.assertEqual(result["_errors"]["industry"], "사업보고서 근거 부족")
+        self.assertNotIn("industry", result)
+        client.assert_not_called()
 
     @patch.dict(os.environ,{"OPENAI_API_KEY":"test","REPORT_AI_REVIEW":"1"})
     @patch("src.ai_analysis.OpenAI",side_effect=OpenAIError("test"))

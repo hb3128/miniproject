@@ -1,6 +1,6 @@
 <!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{{ company.stock_name or company.corp_name }} · 기업재무분석</title><style>{{ css|safe }}</style>
 <body class="report-screen">
-{% if not embedded %}<nav class="report-toolbar" aria-label="보고서 도구">{% include 'home_link.html' %}{% include 'company_search.html' %}<div class="toolbar-actions"><a class="download" href="/pdf{% if live_report %}?code={{ company.corp_code }}{% endif %}">PDF 다운로드 ↓</a><button onclick="window.print()">인쇄</button></div></nav>{% endif %}
+{% if not embedded %}<nav class="report-toolbar" aria-label="보고서 도구">{% include 'home_link.html' %}{% include 'company_search.html' %}<div class="toolbar-actions"><a class="download" href="{% if download_url %}{{ download_url }}{% else %}/pdf{% if live_report %}?code={{ company.corp_code }}{% endif %}{% endif %}">PDF 다운로드 ↓</a><button onclick="window.print()">인쇄</button></div></nav>{% endif %}
 <main class="report-sheet"><header class="report-header"><div><small>기업 재무분석보고서</small><h1>{{ company.stock_name or company.corp_name }}</h1><p>{{ sector }}　·　{{ company.stock_code or company.corp_code }}　·　{{ scope }}재무제표</p></div><div class="date">분석 기준일 <b>{{ cutoff }}</b></div></header>
 <div class="report-layout">
 <aside class="report-sidebar" aria-label="보고서 탐색">
@@ -32,7 +32,7 @@
 {%- endmacro %}
 <section id="industry"{% if section_analysis.get("_fallback") %} data-analysis-mode="fallback"{% endif %}>
 <h2>산업 및 사업 분석</h2>
-{% if section_analysis.get("_fallback") %}<p class="note">자동 분석을 완성하지 못한 항목에는 확보된 공시 발췌와 재무 분석을 표시합니다.</p>{% endif %}
+{% if section_analysis.get("_errors", {}).get("industry") %}<p class="note">공시 근거 기반 대체 분석 · {{ section_analysis["_errors"]["industry"] }}</p>{% endif %}
 {% for fields, web, filing_headings in section_analysis.get("industry", []) %}
 <p><b>{{ ["사업 구조 및 핵심 수익원", "산업 특성 및 최신 시장 이슈", "시장 지위 및 핵심 경쟁력"][loop.index0] }}</b>　{{ fields[0] }} <span class="sources">{{ section_sources(web, filing_headings) }}</span></p>
 {% else %}
@@ -42,14 +42,14 @@
 {% if excerpt and not business_evidence %}<details class="print-evidence"><summary>사업보고서 발췌</summary><div class="detail-content"><p>{{ excerpt }}</p></div></details>{% endif %}
 {% if latest.receipt %}<a href="https://dart.fss.or.kr/dsaf001/main.do?rcpNo={{ latest.receipt }}">사업보고서 · 회사의 개요 및 사업의 내용 ↗</a>{% endif %}
 </section>
-{% macro table(keys,ratios=false) %}<div class="table-scroll" tabindex="0" role="region" aria-label="{{ keys|first }} 등 연도별 비교표"><table><thead><tr><th scope="col">항목</th>{% for p in periods %}<th scope="col">{{ p.year }}</th>{% endfor %}</tr></thead><tbody>{% for k in keys %}<tr><th scope="row">{{ k }}{% if ratios %} ({{ latest.ratios[k].단위 }}){% endif %}</th>{% for p in periods %}<td>{{ fmt(value(p,k), latest.ratios[k].단위 if ratios else '억원') }}</td>{% endfor %}</tr>{% endfor %}</tbody></table></div>{% endmacro %}
+{% macro table(keys,ratios=false,statements=false) %}<div class="table-scroll" tabindex="0" role="region" aria-label="{{ keys|first }} 등 연도별 비교표"><table><thead><tr><th scope="col">항목</th>{% for p in periods %}<th scope="col">{{ p.year }}</th>{% endfor %}</tr></thead><tbody>{% for k in keys if not statements or k in reported_statement_accounts %}<tr><th scope="row">{{ k }}{% if ratios %} ({{ latest.ratios[k].단위 }}){% endif %}</th>{% for p in periods %}<td>{{ fmt(value(p,k), latest.ratios[k].단위 if ratios else '억원') }}</td>{% endfor %}</tr>{% endfor %}</tbody></table></div>{% endmacro %}
 <section id="statements"><h2>재무제표 분석 <small>{{ scope }} · 억 원</small></h2>
 {% if analysis.comparison_basis %}<p class="note">{{ analysis.comparison_basis }}</p>{% endif %}
 {% for title,keys in statement_groups.items() %}<h3>{{ title }}</h3>
 {% for item in analysis.statements if item.title == {"재무상태표":"재무상태","손익계산서":"손익","현금흐름표":"현금흐름"}[title] %}<p>{{ item.text }}</p>{% if item.meaning %}<p>{{ item.meaning }}</p>{% endif %}{% endfor %}
 {% if title == "손익계산서" and analysis.profit_analysis %}<p>{{ analysis.profit_analysis }}</p>{% endif %}
-{{ table(keys) }}{% endfor %}</section>
-<section id="ratios"><div class="ratio-readings">
+{{ table(keys, statements=true) }}{% endfor %}</section>
+<section id="ratios"{% if incomplete_ratios %} data-analysis-mode="fallback"{% endif %}><div class="ratio-readings">
 {% for n in analysis.notes %}
 <div class="reading">
   <div class="reading-heading">
@@ -105,10 +105,12 @@
 </section>
 <section id="opinion">
 <h2>종합 의견</h2>
+{% if section_analysis.get("_errors", {}).get("opinion") %}<p class="note">공시 수치 기반 종합 의견 · {{ section_analysis["_errors"]["opinion"] }}</p>{% endif %}
 {% for fields, web, filing_headings in section_analysis.get("opinion", []) %}
 <p class="opinion-judgment">{{ fields[0] }} <span class="sources">{{ section_sources(web, filing_headings) }}</span></p>
 {% else %}<p class="opinion-judgment">{{ "검증된 선행 분석을 바탕으로 종합 의견을 생성하지 못했습니다." if live_report else review.judgment|join(" ") }}</p>{% endfor %}
 <h3>향후 모니터링</h3>
+{% if section_analysis.get("_errors", {}).get("monitoring") %}<p class="note">공시 수치 기반 모니터링 · {{ section_analysis["_errors"]["monitoring"] }}</p>{% endif %}
 <div class="table-scroll" tabindex="0" role="region" aria-label="향후 모니터링 표">
 <table class="monitoring-table"><thead><tr><th scope="col">확인 항목</th><th scope="col">확인 목적</th></tr></thead><tbody>
 {% for fields, web, filing_headings in section_analysis.get("monitoring", []) %}

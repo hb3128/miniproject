@@ -3,6 +3,7 @@ import io
 import os
 import re
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from functools import lru_cache
 from xml.etree import ElementTree as ET
@@ -156,12 +157,9 @@ def filing(receipt):
     return start, end, "", [], {}, None
 
 
-def report(code, cutoff):
-    company = fetch("company.json", corp_code=code)
-    if not company:
-        raise ValueError("기업 정보를 찾을 수 없습니다.")
-    industry = industry_group(company.get("induty_code") or "")
+def collect_periods(code, cutoff, industry, worker):
     periods, scope = [], None
+    # Parse each selected filing while requesting the next annual statements.
     for year in range(cutoff.year, cutoff.year - 7, -1):
         for candidate in ([scope] if scope else ["CFS","OFS"]):
             rows = fetch("fnlttSinglAcntAll.json", corp_code=code, bsns_year=year,
@@ -176,8 +174,17 @@ def report(code, cutoff):
             if not re.fullmatch(r"\d{14}",receipt) or receipt[:8] > cutoff.strftime("%Y%m%d"):
                 continue
             scope = candidate
+            periods.append(dict(year=year, ratios={}, receipt=receipt,
+                                rows=rows, pending=worker.submit(filing, receipt)))
+        if len(periods) == 4:
+            break
+    for period in periods:
+        if period["receipt"]:
+            rows = period.pop("rows")
+            pending = period.pop("pending")
+            year, receipt = period["year"], period["receipt"]
             current, previous, evidence = accounts(rows)
-            start, end, _, _, _, notes_data = filing(receipt)
+            start, end, _, _, _, notes_data = pending.result()
             source_issues, opening_issues = {}, {}
             if scope == "CFS":
                 for key in SOURCE_KEYS:
@@ -194,11 +201,18 @@ def report(code, cutoff):
                 evidence.update(locations)
                 evidence.update({f"기초 {key}": f"전기 비교열 · {location}"
                                  for key, location in opening_locations.items() if key in SOURCE_KEYS})
-            periods.append(dict(year=year,current=current,previous=previous, start=start,end=end,
-                                ratios={},evidence=evidence,receipt=receipt,
-                                source_issues=source_issues,opening_issues=opening_issues))
-        if len(periods) == 4:
-            break
+            period.update(current=current, previous=previous, start=start, end=end,
+                          evidence=evidence, source_issues=source_issues, opening_issues=opening_issues)
+    return periods, scope
+
+
+def report(code, cutoff):
+    company = fetch("company.json", corp_code=code)
+    if not company:
+        raise ValueError("기업 정보를 찾을 수 없습니다.")
+    industry = industry_group(company.get("induty_code") or "")
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        periods, scope = collect_periods(code, cutoff, industry, worker)
     if not periods:
         raise ValueError("해당 기준일까지 조회 가능한 원화 연간 재무제표가 없습니다.")
     for i,p in enumerate(periods[:3]):

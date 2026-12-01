@@ -11,7 +11,9 @@ let request;
 let candidates = [];
 let selected = -1;
 let composing = false;
+let imeKeyDown = false;
 let pendingQuery = "";
+let displayedQuery = "";
 
 field.setAttribute("role", "combobox");
 field.setAttribute("aria-autocomplete", "list");
@@ -27,6 +29,7 @@ function closePopup() {
     clearTimeout(timer);
     request?.abort();
     pendingQuery = "";
+    displayedQuery = "";
     candidates = [];
     selected = -1;
     list.replaceChildren();
@@ -66,6 +69,9 @@ async function loadCandidates(query) {
         const data = await response.json();
         if (controller.signal.aborted) return;
         if (!response.ok) {
+            displayedQuery = "";
+            candidates = [];
+            list.replaceChildren();
             status.textContent = data.message;
             showPopup(true);
             return;
@@ -84,13 +90,19 @@ async function loadCandidates(query) {
                 ? `${company.stock} · 고유번호 ${company.code}`
                 : `비상장 · 고유번호 ${company.code}`;
             option.append(name, identifier);
-            option.addEventListener("click", () => openCompany(company));
+            option.addEventListener("click", () => {
+                if (field.value.trim() === query) openCompany(company);
+            });
             return option;
         });
+        displayedQuery = query;
         list.replaceChildren(...options);
         showPopup(true);
     } catch (error) {
         if (!controller.signal.aborted) {
+            displayedQuery = "";
+            candidates = [];
+            list.replaceChildren();
             status.textContent = "기업 후보를 불러올 수 없습니다. 다시 검색해 주세요.";
             showPopup(true);
         }
@@ -99,38 +111,55 @@ async function loadCandidates(query) {
 
 function queueSearch() {
     const query = field.value.trim();
-    if (query && query === pendingQuery) return;
-    closePopup();
+    if (!query) {
+        closePopup();
+        return;
+    }
+    if (query === pendingQuery) return;
+    clearTimeout(timer);
+    request?.abort();
+    if (selected >= 0) list.children[selected].setAttribute("aria-selected", "false");
+    selected = -1;
+    field.removeAttribute("aria-activedescendant");
     pendingQuery = query;
-    if (query) timer = setTimeout(() => loadCandidates(query), 55);
+    timer = setTimeout(() => loadCandidates(query), 55);
 }
 
 field.addEventListener("compositionstart", () => {
     composing = true;
-    // Keep the last committed suggestions visible until the syllable is committed.
-    clearTimeout(timer);
-    request?.abort();
-    pendingQuery = "";
 });
 field.addEventListener("compositionend", () => {
     composing = false;
     queueSearch();
 });
-field.addEventListener("input", event => {
-    if (!composing && !event.isComposing) queueSearch();
+field.addEventListener("input", queueSearch);
+field.addEventListener("keyup", () => {
+    imeKeyDown = false;
+});
+field.addEventListener("blur", () => {
+    imeKeyDown = false;
 });
 search.addEventListener("submit", () => {
     showLoading("기업을 검색하고 있습니다. 일치하는 기업이 하나면 보고서를 불러옵니다.");
 });
 field.addEventListener("keydown", event => {
-    if (composing || event.isComposing || event.keyCode === 229) return;
+    if (composing || event.isComposing || event.keyCode === 229) {
+        imeKeyDown = true;
+        return;
+    }
+    // Windows can forward Enter again after compositionend, before the IME key is released.
+    if (event.key === "Enter" && imeKeyDown) {
+        event.preventDefault();
+        return;
+    }
     if (event.key === "Escape" || event.key === "Tab") {
         if (event.key === "Escape" && !popup.hidden) event.preventDefault();
         closePopup();
     } else if (event.key === "Enter" && selected >= 0) {
         event.preventDefault();
         openCompany(candidates[selected]);
-    } else if (candidates.length && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+    } else if (displayedQuery === field.value.trim() && candidates.length &&
+               (event.key === "ArrowDown" || event.key === "ArrowUp")) {
         event.preventDefault();
         const next = event.key === "ArrowDown"
             ? (selected + 1) % candidates.length

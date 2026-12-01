@@ -1,9 +1,10 @@
 from pathlib import Path
 from datetime import datetime
+from concurrent.futures import ThreadPoolExecutor
 import re
 from .analysis import FCF, FCF_MARGIN, calculate
 from .commentary import annual_pair, commentary
-from .ai_analysis import financial_review
+from .ai_analysis import financial_review, input_sources
 from .guidelines import industry_group, report_guidance
 from .report_summary import report_summary
 from .report_sections import report_sections
@@ -197,7 +198,52 @@ def analysis_lead(text):
     return parts[0], parts[1] if len(parts) == 2 else ""
 
 
-def render(data, live_report=False, *, embedded=False):
+def rule_based_ratio(note, periods, reason):
+    secondary_metrics = {
+        "성장성": ("매출액영업이익률", "외형과 이익률을 함께 봐야 매출 변동이 본업 수익성으로 이어졌는지 판단할 수 있습니다."),
+        "수익성": ("총자산순이익률", "영업이익률은 매출 대비 본업의 이익을, 총자산순이익률은 자산 대비 최종 이익을 보여줍니다."),
+        "안정성": ("차입금의존도", "부채비율은 자본 대비 전체 부채를, 차입금의존도는 자산 대비 이자부차입금을 보여줍니다."),
+        "유동성": ("현금비율", "유동비율의 장부상 여유와 현금으로 즉시 부담할 수 있는 단기부채의 비중을 함께 볼 수 있습니다."),
+        "활동성": ("매출채권회전율", "총자산의 매출 창출 효율과 매출채권의 회전 속도를 함께 볼 수 있습니다."),
+    }
+    secondary, interpretation = secondary_metrics[note["title"]]
+    latest = periods[-1]
+    previous = periods[-2] if annual_pair(periods) else None
+    sources = []
+    for period in (previous, latest):
+        if period is None or not period.get("receipt"):
+            continue
+        for key in (note["key"], secondary):
+            ratio = period["ratios"].get(key, {})
+            if ratio.get("값") is None:
+                continue
+            locations = [location for _, location in input_sources(key, period)]
+            evidence = " / ".join(dict.fromkeys([ratio["산식"], *locations]))
+            sources.append(dict(text=f"공시 · {period['year']}년 {key} · {evidence}",
+                                year=period["year"], receipt=period["receipt"]))
+    meaning = note["meaning"]
+    current = latest["ratios"].get(secondary, {})
+    if current.get("값") is not None:
+        unit = current["단위"]
+        shown = fmt(current["값"], unit) + unit
+        old = previous["ratios"].get(secondary, {}).get("값") if previous else None
+        if old is not None:
+            shown = f"{previous['year']}년 {fmt(old, unit)}{unit}, {latest['year']}년 {shown}"
+        else:
+            shown = f"{latest['year']}년 {shown}"
+        parts = [meaning, f"{secondary} 수치는 {shown}입니다."]
+        if latest["ratios"].get(note["key"], {}).get("값") is not None:
+            parts.append(interpretation)
+            if note["title"] == "안정성" and old is not None:
+                old_debt = previous["ratios"].get(note["key"], {}).get("값")
+                new_debt = latest["ratios"][note["key"]]["값"]
+                if old_debt is not None and (new_debt - old_debt) * (current["값"] - old) < 0:
+                    parts.append("두 비율의 방향이 엇갈려 자본 대비 전체 부채 부담과 자산 대비 차입금 부담을 따로 평가해야 합니다.")
+        meaning = " ".join(filter(None, parts))
+    return {**note, "meaning": meaning, "sources": sources, "fallback": reason}
+
+
+def render(data, live_report=False, *, embedded=False, download_url=None):
     periods = []
     for period in data["periods"]:
         ratios = period["ratios"]
@@ -216,19 +262,27 @@ def render(data, live_report=False, *, embedded=False):
     guide, rules = report_guidance(code)
     sector = industry.get(code,industry.get(code[:3],f"산업분류 {code}"))
     analysis = commentary(periods, rules, data.get("financial_evidence", ()), guide)
-    ai_notes, reason = financial_review(data, analysis, guide)
+    review = report_summary(latest, analysis, guide)
+    if live_report:
+        # These sections use the Python analysis; AI ratio notes affect only their own display.
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            ratio_review = executor.submit(financial_review, data, analysis, guide)
+            section_analysis = report_sections(data, review, guide, live_report=True, analysis=analysis)
+            ai_notes, reason = ratio_review.result()
+    else:
+        ai_notes, reason = financial_review(data, analysis, guide)
+        section_analysis = {}
     errors = reason if isinstance(reason, dict) else {}
     analysis["mode"] = "AI 분석" if ai_notes else "공시 수치 기반 분석"
-    if ai_notes or errors:
+    if live_report or ai_notes or errors:
         by_title = {note["title"]: note for note in (ai_notes or [])}
         if by_title and len(by_title) < len(analysis["notes"]):
             analysis["mode"] = f"AI 분석 {len(by_title)}개 영역 · 공시 수치 기반 분석 {len(analysis['notes'])-len(by_title)}개 영역"
         analysis["notes"] = [
-            by_title.get(note["title"], {**note, "fallback": errors.get(note["title"], "AI 응답 검증 실패")})
+            by_title[note["title"]] if note["title"] in by_title else
+            rule_based_ratio(note, periods, errors.get(note["title"], reason if isinstance(reason, str) else "AI 응답 검증 실패"))
             for note in analysis["notes"]
         ]
-    review = report_summary(latest, analysis, guide)
-    section_analysis = report_sections(data, review, guide, live_report=live_report, analysis=analysis)
     definitions, ratio_groups, area_charts = ratio_display(periods)
     hidden_ratios = {key for key in definitions if not any(
         row.get("값") is not None or row.get("사유") in PROFIT_TRANSITIONS
@@ -237,9 +291,16 @@ def render(data, live_report=False, *, embedded=False):
     ratio_groups = {group: [key for key in keys if key not in hidden_ratios]
                     for group, keys in ratio_groups.items()}
     established, closing_month = company_dates(company)
-    return env.get_template("report.html").render(**data,live_report=live_report,embedded=embedded,latest=latest,charts=charts,fmt=fmt,
+    reported_statement_accounts = {
+        key for keys in STATEMENT_GROUPS.values() for key in keys
+        if any(period["current"].get(key) is not None for period in periods)
+    }
+    return env.get_template("report.html").render(**data, live_report=live_report, embedded=embedded,
+              download_url=download_url, latest=latest, charts=charts, fmt=fmt,
+              incomplete_ratios=live_report and len(ai_notes or ()) < len(analysis["notes"]),
               analysis=analysis,review=review,section_analysis=section_analysis,guide=guide,fcf_keys=[FCF, FCF_MARGIN],
-              value=value,statement_groups=STATEMENT_GROUPS,sector=sector,kpis=headline_metrics(periods),area_charts=area_charts,
+              value=value,statement_groups=STATEMENT_GROUPS,reported_statement_accounts=reported_statement_accounts,
+              sector=sector,kpis=headline_metrics(periods),area_charts=area_charts,
               ratio_limits=ratio_limits(periods, [key for key in definitions if key not in hidden_ratios]),
               hidden_ratio_limits=ratio_limits(periods, [key for key in definitions if key in hidden_ratios], include_missing=True),
               profit_transitions=PROFIT_TRANSITIONS,
